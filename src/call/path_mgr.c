@@ -365,10 +365,24 @@ static int call_punch_coming(const npf_call *c)
  * (peer_back), a round at once. Not on the WS relay (no rounds there). A
  * node frozen itself tells silent on waking at worst, back with the peer's
  * first datagram. The next time this may change (INT64_MAX none) */
+int64_t pm_peer_quiet(npf_pm *m, int64_t now, uint32_t inflight, int64_t *quiet)
+{
+    int64_t from = max64(m->peer_rx, m->heard_at);
+    if (!inflight) {
+        m->peer_busy_since = 0;
+        *quiet = PM_PEER_IDLE_MS;
+        return from;
+    }
+    if (!m->peer_busy_since)
+        m->peer_busy_since = now;
+    *quiet = PM_PEER_BUSY_MS;
+    return max64(from, m->peer_busy_since);
+}
+
 int64_t call_peer_watch(npf_call *c, int64_t now, uint32_t inflight)
 {
     npf_pm *m = &c->pm;
-    int64_t from = max64(m->peer_rx, m->heard_at), quiet = inflight ? PM_PEER_BUSY_MS : PM_PEER_IDLE_MS;
+    int64_t quiet, from = pm_peer_quiet(m, now, inflight, &quiet);
     if (m->heard_at < 0 || m->fixed)
         return INT64_MAX;
     if (now - from < quiet) {
@@ -376,12 +390,29 @@ int64_t call_peer_watch(npf_call *c, int64_t now, uint32_t inflight)
             npf_log("call %s: the peer heard again: punching may go on", c->call_id_s);
             m->peer_silent = 0;
         }
+        m->peer_long = 0;
         return m->peer_silent ? INT64_MAX : from + quiet;
+    }
+    /* (patch 0003) the relay carrying it, data waiting: a silence that goes on is a bad sign again */
+    if (m->peer_silent && !m->peer_long && inflight && call_has_relay(c) && m->primary == &c->pu.p) {
+        int64_t at = m->peer_silent_at + (PU_PEER_LONG_MS - PM_PEER_BUSY_MS);   /* (5 s after it was told: a check that came
+                                                                                  * late does not count both at once) */
+        if (now < at)
+            return at;
+        m->peer_long = 1;
+        path_udp_bad_sign(c, PU_W_PEER_LONG, NPF_UDPBAD_PEER_LONG, "the peer still silent with data in flight");
+        return INT64_MAX;
     }
     if (!m->peer_silent && !call_has_ws(c) && call_punch_report(c, "peer_silent")) {
         npf_log("call %s: nothing from the peer on any path for %lld ms: punching waits for it", c->call_id_s,
                 (long long)(now - from));
         m->peer_silent = 1;
+        m->peer_silent_at = now;
+        if (inflight && call_has_relay(c) && m->primary == &c->pu.p) {   /* (patch 0003: data waiting, the relay carrying it) */
+            if (path_udp_bad_sign(c, PU_W_PEER, NPF_UDPBAD_PEER, "the peer silent with data in flight"))
+                return INT64_MAX;
+            return now + (PU_PEER_LONG_MS - PM_PEER_BUSY_MS);   /* (still silent then: a bad sign again) */
+        }
     }
     return INT64_MAX;
 }
@@ -404,7 +435,7 @@ void pm_check(npf_call *c)
     npf_pm *m = &c->pm;
     anl_stats st;
     int64_t now = npf_mono_ms(), due = INT64_MAX;
-    int k, busy = 0, r;
+    int k, busy = 0, r, bad = node_relay_udp_bad(n);   /* (patch 0003: the UDP relay found unreliable) */
     unsigned in;
     if (call_over(c))
         return;
@@ -419,6 +450,8 @@ void pm_check(npf_call *c)
         if (call_has_ws(c))
             path_ws_heard(c);
         due = pm_tick(m, now, st.inflight, (int)st.rto);
+        if (busy && call_has_relay(c))
+            path_udp_quality(c, &st, now);   /* (patch 0003) */
         if (!call_has_p2p(c))
             due = min64(due, call_peer_watch(c, now, st.inflight));
         if (call_over(c))
@@ -426,8 +459,8 @@ void pm_check(npf_call *c)
     }
     in = (c->caller ? PM_IN_CALLER : 0) | (c->caller && c->st == CS_CALLING ? PM_IN_HOLD : 0)
          | (call_up(c) ? PM_IN_UP : 0) | (call_punch_coming(c) ? PM_IN_PUNCH : 0)
-         | (n->nat_valid && n->nat_udp && !n->th.no_udp ? PM_IN_UDP : 0)
-         | (n->udp_back_ms > c->pw.p.since ? PM_IN_UDP_BACK : 0) | (n->th.no_udp && c->keys_ready ? PM_IN_NOUDP : 0)
+         | (n->nat_valid && n->nat_udp && !n->th.no_udp && !bad ? PM_IN_UDP : 0)
+         | (n->udp_back_ms > c->pw.p.since && !bad ? PM_IN_UDP_BACK : 0) | ((n->th.no_udp || bad) && c->keys_ready ? PM_IN_NOUDP : 0)
          | (call_has_relay(c) && c->pu.p.health == PH_DEAD && call_hard_punches(n, c) > 0 ? PM_IN_PORTS : 0);
     if (call_over(c))
         return;

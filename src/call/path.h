@@ -75,7 +75,44 @@ typedef struct path_direct {
 typedef struct path_udp {
     npf_path p;
     relay_c  r;
+    int      bad;                   /* the bad signs' weight within PU_BAD_WINDOW_MS of the first (path_udp_bad_sign) */
+    int      bad_why;               /* ... which (NPF_UDPBAD_* bits) */
+    int64_t  good_since;            /* carrying the session without a bad sign since (PU_GOOD_MS: the doubling forgotten) */
+    int64_t  bad_from;
+    int      no_rtt_told;           /* the "no round trip at all" sign given (once a call) */
+    int64_t  q_from;                /* the loss window (path_udp_quality): its start, AnLiu's counts then */
+    uint64_t q_tx;
+    uint32_t q_re;
 } path_udp;
+
+/* A UDP relay that answers its binds but loses the data (a proxy or a VPN passing a little UDP, an ISP dropping much
+ * of it) is never found DEAD: its binds keep bringing it back. Its bad signs, while it carries the session, add up:
+ * silent while relied on (PU_W_SILENT), the peer silent with data in flight (PU_W_PEER), a loss window with more
+ * than PU_LOSS_PCT of the datagrams sent again (PU_W_LOSS); PU_BAD_MAX of weight within PU_BAD_WINDOW_MS make the
+ * node's UDP relay unreliable for PU_BAD_MS (doubled each time after, twice at most; another network clears it):
+ * it reports no UDP, its sessions ask for the WS relay (ycode's patch 0003) */
+#define PU_BAD_MAX        3
+#define PU_BAD_WINDOW_MS  60000
+#define PU_W_SILENT       1
+#define PU_W_PEER         2          /* data waiting PM_PEER_BUSY_MS and nothing back (a busy peer can do that once) */
+#define PU_W_PEER_LONG    1          /* ... still nothing at PU_PEER_LONG_MS: enough with the first */
+#define PU_PEER_LONG_MS   10000
+#define PU_W_LOSS         3          /* ... only while nothing is delivered (PU_STALL_MS): congestion, which delivers on
+                                      * at 98 % sent again, is no reason to leave UDP (WS meets the same congestion) */
+#define PU_STALL_MS       5000       /* no delivery measured this long (AnLiu's bw_estimate_age_ms; none measured yet
+                                      * counts only with no round trip either: a relay's plan rate loses bursts too) */
+#define PU_LOSS_WINDOW_MS 5000
+#define PU_LOSS_MIN_TX    20         /* datagrams a loss window needs for a verdict */
+#define PU_LOSS_PCT       30
+#define PU_NO_RTT_MS      5000       /* the session up this long, data in flight, not one round trip measured: the small
+                                      * packets of the handshake passed, the data does not (PU_W_NO_RTT: at once) */
+#define PU_W_NO_RTT       3
+#define PU_BAD_MS         600000
+#define PU_GOOD_MS        600000     /* the UDP relay carrying a session this long without a bad sign: the node's count
+                                      * of findings back to 0 (the next span 10 min again, not doubled) */
+struct anl_stats;
+int  path_udp_bad_sign(struct npf_call *c, int weight, int sign, const char *why);   /* 1: the UDP relay given up for now */
+void path_udp_quality(struct npf_call *c, const struct anl_stats *st, int64_t now);
 
 /* the WS relay (path_ws.c): a connection to the allocation's relay; p.since: the allocation came */
 typedef struct path_ws {
@@ -102,6 +139,9 @@ typedef struct npf_pm {
     int64_t   heard_at;             /* the peer first heard (the session UP); < 0 not yet: nothing relied on */
     int64_t   peer_rx;              /* the peer's last datagram AnLiu took, on any path */
     int       peer_silent;          /* the platform was told the peer is silent (call_peer_watch) */
+    int       peer_long;            /* ... and that silence counted again as long (patch 0003) */
+    int64_t   peer_silent_at;       /* ... when it was told (the long one: PU_PEER_LONG_MS - PM_PEER_BUSY_MS after) */
+    int64_t   peer_busy_since;      /* data in flight since (pm_peer_quiet); 0 none in flight */
     int64_t   check_at;             /* pm_check again */
     /* pm_decide's: the steps this loss of the UDP relay has had (PM_IN_PORTS,
      * PM_IN_PUNCH, PM_T_RETRY), the wait act_at ends (PM_IN_PORTS,
@@ -130,6 +170,13 @@ enum { PM_NONE, PM_NEED_UDP, PM_NEED_WS, PM_NEED_WS_ELSEWHERE, PM_NEED_UDP_BACK,
 #define PM_IDLE_ASK_MS  3000        /* the direct path in doubt from idle silence, no relay: its probes first, a relay
                                      * asked for when none echoed in this (a lost keepalive is no reason for one) */
 int pm_decide(npf_pm *m, unsigned in, int64_t now);
+
+/* the peer's silence (call_peer_watch): from when it counts, *quiet the
+ * limit. With data in flight PM_PEER_BUSY_MS from the later of the peer's
+ * last datagram and the data going in flight, as a path's busy silence
+ * (pm_tick): after an idle spell, a request sent a moment ago is not a peer
+ * silent all along; else PM_PEER_IDLE_MS from the last datagram */
+int64_t pm_peer_quiet(npf_pm *m, int64_t now, uint32_t inflight, int64_t *quiet);
 
 /* a path in use from now on (one of each kind), or no longer, its health: each changes the roles */
 void pm_add(npf_pm *m, npf_path *p);

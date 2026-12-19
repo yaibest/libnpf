@@ -771,6 +771,13 @@ typedef struct npf_node_info {
     int64_t  started;                  /* Unix time; 0: not running */
     int      peers, sessions;
     int      unsaved;                  /* changes waiting for local.json or state.json (npf_save) */
+    int64_t  relay_udp_bad_ms;         /* the UDP relay found unreliable (its binds answered, the data lost): the
+                                          time left in ms, its sessions on the WS relay meanwhile; 0 none
+                                          (ycode's patch 0003; npf_relay_udp_bad_set hands it to a new instance) */
+    int      relay_udp_bad_why;        /* ... the signs that added up to it (NPF_UDPBAD_* bits, the last one's in
+                                          relay_udp_bad_last); 0 none known */
+    int      relay_udp_bad_last;
+    int64_t  relay_udp_bad_at;         /* ... Unix time it was found; 0 none */
 } npf_node_info;
 
 typedef struct npf_session_info {
@@ -791,6 +798,8 @@ typedef struct npf_session_info {
     uint64_t account;                  /* incoming: the account the caller's credential named; 0: a key
                                           alone (machine to machine), a direct session */
     uint32_t row;                      /* incoming: its row (npf_pairing.row); 0: the owner's, or none */
+    int      srtt_ms;                  /* the transport's smoothed round trip (AnLiu's), -1 not known yet
+                                          (ycode's patch 0003) */
 } npf_session_info;
 enum { NPF_SESSION_ADMIN = 1, NPF_SESSION_MEMBER = 2, NPF_SESSION_OWNER = 3 };
 
@@ -804,6 +813,13 @@ NPF_API int npf_node_key(npf_t *n, char *out, size_t cap);
 NPF_API int npf_session_get_size(npf_t *n, uint32_t session, npf_session_info *out, size_t size);
 #define npf_session_get(n, session, out) npf_session_get_size((n), (session), (out), sizeof *(out))
 NPF_API int npf_session_list(npf_t *n, uint32_t *sessions, size_t cap, size_t *count);
+/* The UDP relay unreliable for ms more (npf_node_info.relay_udp_bad_ms of an instance before, in this process: a
+ * new one learns it without losing a session's data first); 0 forgets it. Another network clears it anyway
+ * (ycode's patch 0003). */
+NPF_API int npf_relay_udp_bad_set(npf_t *n, int64_t ms);
+/* the signs (npf_node_info.relay_udp_bad_why): silent while relied on; the peer silent with data in flight; ... still
+ * at 10 s; a loss window with much sent again; no round trip at all since the session came up */
+enum { NPF_UDPBAD_SILENT = 1, NPF_UDPBAD_PEER = 2, NPF_UDPBAD_PEER_LONG = 4, NPF_UDPBAD_LOSS = 8, NPF_UDPBAD_NO_RTT = 16 };
 /* The network changed (a VPN up or down, another Wi-Fi): the sockets are
  * opened again and the peers try again. NPF_ESTATE: not running. */
 NPF_API int npf_network_changed(npf_t *n);
