@@ -86,7 +86,7 @@ add_library(monocypher STATIC
 )
 target_include_directories(monocypher PUBLIC third_party/monocypher)
 endif()
-if(NPF_SMALL AND NOT NPF_LIB_TOP STREQUAL "OFF")
+if(NPF_SMALL AND NPF_LIB_TOP)
   target_compile_definitions(monocypher PRIVATE BLAKE2_NO_UNROLLING)
 endif()
 if(NPF_TSAN AND NPF_LIB_TOP)
