@@ -1136,6 +1136,12 @@ typedef struct npf_media_stats {
     uint32_t peer_frame_delay_avg_ms, peer_frame_delay_max_ms;  /* the peer's last report on our frames */
     uint32_t peer_jitter_ms;
     int      capacity_short;    /* the path is slower than the media */
+    /* the path's bottleneck as the congestion control last measured it (BBR, wire bytes/s; 0 none yet): kept while
+     * the sender sends less (app_limited), so a sender whose media comes in bursts (a remote screen: still, then a
+     * scroll) can start a burst at what the path carries, where target_rate only grows from what was sent lately */
+    uint32_t bw_estimate;
+    uint32_t bw_estimate_age_ms; /* since a sample that measured the path; 0xffffffff none */
+    int      bw_app_limited;    /* 1: the sender used less than bw_estimate lately */
 } npf_media_stats;
 
 NPF_API void npf_media_opt_init_size(npf_media_opt *o, size_t size);

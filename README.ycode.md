@@ -93,3 +93,12 @@ How the projects build it: `add_subdirectory(third_party/libnpf EXCLUDE_FROM_ALL
   and `npf_path_tests` (`tests/path_tests.c`, ycode's): the path manager's unit tests (`unit/test_path_health.c`,
   `unit/test_path_decide.c`, pure on a fake clock), which `tools/fuzz.sh`'s npf target runs first. The rest of
   `tests/unit` does not build here (it needs upstream's build).
+
+- 0010 (`media-stats-capacity`): `npf_media_stats` (and `npf_call_media_stats`) carry AnLiu's `bw_estimate`,
+  `bw_estimate_age_ms` and `bw_app_limited`, appended at the end (the struct is size-versioned: `npf_media_stats_get_size`
+  copies what the caller's struct holds). `target_rate` follows what the sender sent while it is app-limited (at most
+  1.25 x, growing 25 %/s, DESIGN 6.10), right for a camera's steady stream; a remote screen sends almost nothing while
+  still and then a scroll's burst, which started at 0.4 Mbit/s and took 10-18 s to reach 20 Mbit/s on a LAN. With the
+  path's measured bottleneck the application can start the burst at what the path carries (YRemote's host:
+  `capacity_kbps`; measured 2026-12-20: the scroll's first 2 s at 61 fps, 24 Mbit/s, no losses). The Rust bindings'
+  layout test is not updated (not built here). Worth sending upstream.

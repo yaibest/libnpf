@@ -511,6 +511,9 @@ static int stats_run(npf_t *n, void *arg)
     st.peer_frame_delay_avg_ms = cs.peer_frame_delay_avg_ms;
     st.peer_frame_delay_max_ms = cs.peer_frame_delay_max_ms;
     st.peer_jitter_ms = cs.peer_jitter_ms;
+    st.bw_estimate = cs.bw_estimate;
+    st.bw_estimate_age_ms = cs.bw_estimate_age_ms;
+    st.bw_app_limited = cs.bw_app_limited;
     st.capacity_short = cs.capacity_short;
     put_out(x->out, x->size, &st, sizeof st);
     return NPF_OK;
