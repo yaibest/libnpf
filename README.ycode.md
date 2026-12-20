@@ -1,6 +1,6 @@
 # libnpf for ycode and YRemote
 
-This is the `ycode` branch of yaibest's fork of [wanghengwen/libnpf](https://github.com/wanghengwen/libnpf) (MIT, see
+This is the `yaibest` branch (named `ycode` until 2026-12-20; a ruleset now refuses pushes to `ycode`) of yaibest's fork of [wanghengwen/libnpf](https://github.com/wanghengwen/libnpf) (MIT, see
 `LICENSE`). It starts at upstream `c24244416ee75168eee1c93e0325f2e2a6e43f8c` (0.9.28) and adds ycode's changes, one
 commit each; `main` follows upstream. ycode (`third_party/libnpf`) and YRemote use it as a git submodule.
 
