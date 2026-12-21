@@ -242,7 +242,7 @@ int npf_media_accept(npf_media *m, anl_stream_t *s, anl_stream_opt *opt)
     int raw = anl_stream_tag(s), chan, t;
     mst *x;
     if (opt->mode == ANL_SEMI)
-        t = (raw & ~NPF_MEDIA_TAG_RDK) - NPF_TAG_MEDIA, chan = 0;
+        t = (raw & ~NPF_MEDIA_TAG_BITS) - NPF_TAG_MEDIA, chan = 0;
     else if (opt->mode == ANL_RELIABLE && opt->stream)
         t = raw - NPF_TAG_CHAN, chan = 1;
     else
@@ -266,8 +266,10 @@ int npf_media_accept(npf_media *m, anl_stream_t *s, anl_stream_opt *opt)
         /* no skip past a hole of its own: the sender repairs it or, giving
            the frame up, sends FWD until it is answered (drop_until_key
            keeps key frames up to 10 s, AnLiu DESIGN 7.3). Nothing on the
-           wire: any sender's stream, older ones too */
-        opt->rcv_deadline_ms = 0;
+           wire: any sender's stream, older ones too. Unless the opener
+           asked for holes skipped (NPF_MEDIA_TAG_SKIP: the newest wins, a
+           pointer's positions): then at once, at the next update */
+        opt->rcv_deadline_ms = (raw & NPF_MEDIA_TAG_SKIP) ? 1 : 0;
     }
     x->id = new_id(m);
     x->chan = chan;
@@ -471,7 +473,7 @@ uint32_t npf_media_open_stream(npf_media *m, const npf_call_media_opt *o, int *e
     mst *s;
     anl_stream_opt_default(&opt, ANL_SEMI);
     opt.rcv_wnd = NPF_ANL_MEDIA_WND;        /* what the peer takes (media.h) */
-    opt.tag = NPF_TAG_MEDIA + (o->rcv_drop_until_key ? NPF_MEDIA_TAG_RDK : 0);
+    opt.tag = NPF_TAG_MEDIA + (o->rcv_drop_until_key ? NPF_MEDIA_TAG_RDK : 0) + (o->rcv_skip_holes ? NPF_MEDIA_TAG_SKIP : 0);
     opt.prio = o->prio;
     if (o->max_age_ms >= 0)
         opt.max_age_ms = o->max_age_ms;

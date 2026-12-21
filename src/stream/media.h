@@ -29,6 +29,8 @@
 #define NPF_SVC_TAGS       60       /* the application's tags in a service: 0 (the main channel) .. 59 */
 #define NPF_TAG_MEDIA      16       /* AnLiu tag of a media stream: 16 + service x 60 + the application's tag */
 #define NPF_MEDIA_TAG_RDK  0x8000   /* tag bit: the receiver drops non-key frames after a loss */
+#define NPF_MEDIA_TAG_SKIP 0x4000   /* tag bit: the receiver skips a hole at once (rcv_skip_holes) */
+#define NPF_MEDIA_TAG_BITS (NPF_MEDIA_TAG_RDK | NPF_MEDIA_TAG_SKIP)
 #define NPF_TAG_CHAN       2048     /* AnLiu tag of a channel: 2048 + service x 60 + the application's tag */
 #define NPF_MEDIA_OUT_MAX  30       /* AnLiu streams one side opens, media and channels together: 2 x 30 +
                                        sid 0 + the data and the UDP stream = 63 of AnLiu's 64 (closing ones

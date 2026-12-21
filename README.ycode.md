@@ -102,3 +102,12 @@ How the projects build it: `add_subdirectory(third_party/libnpf EXCLUDE_FROM_ALL
   path's measured bottleneck the application can start the burst at what the path carries (YRemote's host:
   `capacity_kbps`; measured 2026-12-20: the scroll's first 2 s at 61 fps, 24 Mbit/s, no losses). The Rust bindings'
   layout test is not updated (not built here). Worth sending upstream.
+
+- 0011 (`media-rcv-skip-holes`): `npf_media_opt.rcv_skip_holes`, appended at the end (the struct is size-versioned):
+  the peer, receiving, skips a hole that later frames reveal at once (AnLiu's `rcv_deadline_ms` 1) instead of waiting
+  for the sender to repair it or give it up (`rcv_deadline_ms` 0, libnpf's choice for every media stream). Carried to
+  the peer as a tag bit (`NPF_MEDIA_TAG_SKIP` 0x4000, next to `NPF_MEDIA_TAG_RDK`), so the receiver needs no option of
+  its own; an older peer refuses such a stream (its tag reads as no service's), so an application opens it only when
+  the peer said it takes it. For a stream where the newest frame wins: YRemote's pointer moves (its plan 09 S2:
+  3 % loss, 40 ms each way, the moves sent -> injected p95 127 ms on a reliable channel, 69 ms on a media stream
+  waiting for holes, 42 ms with this). Worth sending upstream.

@@ -373,6 +373,7 @@ static int open_run(npf_t *n, void *arg)
     co.fec_ratio = o->fec_ratio;
     co.latency_rtt = o->latency_rtt;
     co.rcv_drop_until_key = o->rcv_drop_until_key;
+    co.rcv_skip_holes = o->rcv_skip_holes;
     if (!(lid = npf_call_media_open(call, &co, &e)))
         return e ? e : NPF_ESTATE;
     if (!(media = npf_media_add(n, x->id, call, lid, 0))) {

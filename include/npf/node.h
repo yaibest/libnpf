@@ -561,6 +561,7 @@ typedef struct npf_call_slot {
 typedef struct npf_call_media_opt {
     int svc, tag;                   /* the service's number 0..15, the application's tag 1..59 */
     int prio, max_age_ms, drop_until_key, fec, fec_ratio, latency_rtt, rcv_deadline_ms, rcv_drop_until_key;
+    int rcv_skip_holes;
 } npf_call_media_opt;
 
 typedef struct npf_call_media_stats {

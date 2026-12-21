@@ -1125,6 +1125,8 @@ typedef struct npf_media_opt {
     int fec_ratio;              /* fixed parity per 100 packets; 0: adaptive (default) */
     int latency_rtt;            /* the receiver may wait this many round trips for a frame; 0: off */
     int rcv_drop_until_key;     /* the peer, receiving: after a lost frame skip to the next key frame */
+    int rcv_skip_holes;         /* the peer, receiving: a hole later frames reveal is skipped at once, not
+                                   waited for (the newest wins: a pointer's positions); 0: waited for */
 } npf_media_opt;
 
 typedef struct npf_media_stats {

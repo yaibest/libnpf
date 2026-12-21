@@ -68,7 +68,7 @@ static int anl_accept(anl_t *w, anl_stream_t *s, anl_stream_opt *opt, void *user
         return u ? npf_udpf_accept(u, s, opt, c->anl_srtt) : -1;
     }
     /* a media stream of the peer (libnpf, media.h) */
-    if ((anl_stream_tag(s) & ~NPF_MEDIA_TAG_RDK) >= NPF_TAG_MEDIA) {
+    if ((anl_stream_tag(s) & ~NPF_MEDIA_TAG_BITS) >= NPF_TAG_MEDIA) {
         npf_media *m = call_media_of(c);
         return m ? npf_media_accept(m, s, opt) : -1;
     }
