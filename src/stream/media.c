@@ -539,6 +539,13 @@ int npf_media_stream_stats(npf_media *m, uint32_t id, npf_call_media_stats *out)
         out->min_rtt_ms = st.min_rtt;
         out->capacity_short = st.capacity_short;
         out->bw_estimate = st.bw_estimate;
+        out->tx_total_bytes = st.tx_total_bytes;
+        out->tx_payload_bytes = st.tx_payload_bytes;
+        out->tx_retrans_bytes = st.tx_retrans_bytes;
+        out->tx_fec_bytes = st.tx_fec_bytes;
+        out->tx_probe_bytes = st.tx_probe_bytes;
+        out->tx_headers_bytes = st.tx_headers_bytes;
+        out->tx_padding_bytes = st.tx_padding_bytes;
         out->bw_estimate_age_ms = st.bw_estimate_age_ms;
         out->bw_app_limited = st.bw_app_limited;
     }

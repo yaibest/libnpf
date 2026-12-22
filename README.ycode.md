@@ -111,3 +111,8 @@ How the projects build it: `add_subdirectory(third_party/libnpf EXCLUDE_FROM_ALL
   the peer said it takes it. For a stream where the newest frame wins: YRemote's pointer moves (its plan 09 S2:
   3 % loss, 40 ms each way, the moves sent -> injected p95 127 ms on a reliable channel, 69 ms on a media stream
   waiting for holes, 42 ms with this). Worth sending upstream.
+
+- 0012 (`media-tx-bytes`): cumulative send counters on the session shared by the media streams. AnLiu counts
+  datagrams before outer framing, first and repeated DATA payload, parity, window probes, headers and padding.
+  The remainder is control (including ACKs). BBR probes with ordinary data. Appended to the size-versioned
+  `npf_media_stats` for YRemote's plan 09 B1. No changes on the wire or to pacing.

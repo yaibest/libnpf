@@ -1101,6 +1101,7 @@ struct anl_s {
     anl_accept_fn accept_cb;
     anl_rate_fn rate_cb;
     anl_report_fn report_cb;
+    uint64_t tx_total_bytes, tx_retrans_bytes, tx_fec_bytes, tx_probe_bytes, tx_headers_bytes, tx_padding_bytes;
     uint64_t tx_payload;                /* first-transmission payload bytes (target_rate) */
     uint32_t fl_sent, fl_lost;          /* FEC streams: first transmissions, lost ones (repaired
                                            by the peer's FEC or not) in the current window */
@@ -1608,6 +1609,7 @@ static void dg_output(anl_t *w, int force_pad)
         if (n > 1) prng_bytes(w, (uint8_t *)w->buf + w->ptr, n - 1);
         w->buf[w->ptr + n - 1] = (char)(uint8_t)n;
         w->ptr += n;
+        w->tx_padding_bytes += n;
         flg |= FLG_PAD;
     }
 
@@ -1619,6 +1621,8 @@ static void dg_output(anl_t *w, int force_pad)
 
     siv_seal(&w->keys, w->role, (uint8_t *)w->buf, w->ptr - ANL_TAG_SIZE);
     w->output(w->buf, (int)w->ptr, w, w->user);
+    w->tx_total_bytes += w->ptr;
+    w->tx_headers_bytes += ANL_OVERHEAD;
     if (ST_ON(w->out_f, OUT_F_DG_DATA)) {
         /* ACKs and reports between still frames do not keep a radio awake
            (a still screen: one data datagram a second, two others) */
@@ -1674,6 +1678,8 @@ static void write_data_seg(anl_t *w, const anl_stream *st, const anl_seg *seg)
     p = enc_varint(p, seg->len);
     memcpy(p, seg->data, seg->len);
     dg_commit(w, size, 1);
+    w->tx_headers_bytes += size - seg->len;
+    if (seg->xmit) w->tx_retrans_bytes += seg->len;
     ANL_TRACE(data_seg, w, st, seg, size, seg->xmit == 0);
 }
 
@@ -1704,6 +1710,7 @@ static void ctrl_seg_end(anl_t *w, int sid, uint8_t subtype, uint32_t blen)
 {
     uint32_t size = ctrl_seg_size(sid, blen);
     dg_commit(w, size, subtype == CTRL_PARITY);
+    if (subtype == CTRL_PARITY) w->tx_fec_bytes += size;
     if (subtype == CTRL_PARITY) ANL_TRACE(parity_seg, w, sid, size);
 }
 
@@ -1808,6 +1815,7 @@ static void write_ack_segs(anl_t *w, anl_stream *st, int ask)
         p = enc_varint(p, cnt);
         memcpy(p, rb, rlen);
         p += rlen;
+        if (ask) w->tx_probe_bytes += (uint32_t)(p - dg_ptr(w));
         dg_commit(w, (uint32_t)(p - dg_ptr(w)), 0);
         w->ack_echo_tx_ts = ts_mark(w);
     } while (pos != &st->rcv_runs);
@@ -7263,6 +7271,13 @@ int anl_get_stats(const anl_t *w, anl_stats *out)
     out->cc_state = w->bbr_state;
     FOR_EACH_STREAM(w, st, n, nx) out->inflight += st->nsnd_buf;
     out->retrans = w->retrans_total;
+    out->tx_total_bytes = w->tx_total_bytes;
+    out->tx_payload_bytes = w->tx_payload;
+    out->tx_retrans_bytes = w->tx_retrans_bytes;
+    out->tx_fec_bytes = w->tx_fec_bytes;
+    out->tx_probe_bytes = w->tx_probe_bytes;
+    out->tx_headers_bytes = w->tx_headers_bytes;
+    out->tx_padding_bytes = w->tx_padding_bytes;
     out->rto_spurious = w->rto_spurious;
     out->pace_rate = w->pace_rate ? w->pace_rate : compute_pace_rate(w);
     out->target_rate = w->rate.target;

@@ -1144,6 +1144,12 @@ typedef struct npf_media_stats {
     uint32_t bw_estimate;
     uint32_t bw_estimate_age_ms; /* since a sample that measured the path; 0xffffffff none */
     int      bw_app_limited;    /* 1: the sender used less than bw_estimate lately */
+    /* Cumulative for this AnLiu session (all its streams, one direction). Total at datagram output, before
+     * outer transport framing. First DATA payload, repeated DATA payload, complete parity and window-probe
+     * segments, datagram and DATA headers, padding. The remainder is ACKs and other control segments.
+     * Bandwidth probing uses ordinary data. Do not sum these counters across streams of one session. */
+    uint64_t tx_total_bytes, tx_payload_bytes, tx_retrans_bytes, tx_fec_bytes;
+    uint64_t tx_probe_bytes, tx_headers_bytes, tx_padding_bytes;
 } npf_media_stats;
 
 NPF_API void npf_media_opt_init_size(npf_media_opt *o, size_t size);

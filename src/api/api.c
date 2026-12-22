@@ -516,6 +516,13 @@ static int stats_run(npf_t *n, void *arg)
     st.bw_estimate_age_ms = cs.bw_estimate_age_ms;
     st.bw_app_limited = cs.bw_app_limited;
     st.capacity_short = cs.capacity_short;
+    st.tx_total_bytes = cs.tx_total_bytes;
+    st.tx_payload_bytes = cs.tx_payload_bytes;
+    st.tx_retrans_bytes = cs.tx_retrans_bytes;
+    st.tx_fec_bytes = cs.tx_fec_bytes;
+    st.tx_probe_bytes = cs.tx_probe_bytes;
+    st.tx_headers_bytes = cs.tx_headers_bytes;
+    st.tx_padding_bytes = cs.tx_padding_bytes;
     put_out(x->out, x->size, &st, sizeof st);
     return NPF_OK;
 }

@@ -570,6 +570,12 @@ typedef struct npf_call_media_stats {
     int      capacity_short;
     uint32_t bw_estimate, bw_estimate_age_ms;
     int      bw_app_limited;
+    /* Cumulative for this AnLiu session (all its streams, one direction). Total at datagram output, before
+     * outer transport framing. First DATA payload, repeated DATA payload, complete parity and window-probe
+     * segments, datagram and DATA headers, padding. The remainder is ACKs and other control segments.
+     * Bandwidth probing uses ordinary data. Do not sum these counters across streams of one session. */
+    uint64_t tx_total_bytes, tx_payload_bytes, tx_retrans_bytes, tx_fec_bytes;
+    uint64_t tx_probe_bytes, tx_headers_bytes, tx_padding_bytes;
 } npf_call_media_stats;
 
 /* the same values as npf.h's NPF_E* */

@@ -268,6 +268,12 @@ typedef struct anl_stats {
                                            anl_stream_close yet. An open fails with ANL_EBUSY, and a peer's
                                            open is refused, once streams + streams_held + streams_closing
                                            (peer's open: streams + streams_held) reaches ANL_MAX_STREAMS */
+    /* Cumulative for this AnLiu session (all its streams, one direction). Total at datagram output, before
+     * outer transport framing. First DATA payload, repeated DATA payload, complete parity and window-probe
+     * segments, datagram and DATA headers, padding. The remainder is ACKs and other control segments.
+     * Bandwidth probing uses ordinary data. Do not sum these counters across streams of one session. */
+    uint64_t tx_total_bytes, tx_payload_bytes, tx_retrans_bytes, tx_fec_bytes;
+    uint64_t tx_probe_bytes, tx_headers_bytes, tx_padding_bytes;
 } anl_stats;
 
 /* delay seen by a stream's receiver (DESIGN 6.9). Delays are relative to the
