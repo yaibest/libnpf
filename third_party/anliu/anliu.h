@@ -174,6 +174,11 @@ typedef struct anl_config {
                                    an initial-window burst, so a first key frame goes out in one
                                    flight without overrunning a shallow bottleneck; pace_burst
                                    then defaults to one datagram (DESIGN 6.8) */
+    int media_pace;             /* percent; 0 (default) = off, 101..1000. While a semi stream has data
+                                   queued and the path shows no queue and no policer, sending is paced
+                                   at least this much of the bandwidth estimate: a frame leaves in a
+                                   fraction of a frame interval instead of at the average rate (a
+                                   real-time pacer's multiple, e.g. 250) */
 } anl_config;
 
 typedef struct anl_stream_opt {

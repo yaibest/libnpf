@@ -280,6 +280,7 @@ typedef struct npf_node_cfg {
      * the port kept */
     int         udp_on_demand;
     int         login_nat_wait;     /* patch 0009: the calls at login wait for a first NAT profile (1, upstream's) or go at once */
+    int         media_pace;         /* patch 0013: AnLiu's media_pace, percent (0 off, upstream's): media frames paced at this x the model */
     int         udp_public;
     /* home_bind = off: no spare allocation on the server's relay (home-binding.md 17.1) */
     int         home_off;

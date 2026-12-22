@@ -75,6 +75,7 @@ const npf_key npf_keys[] = {
     I("sig_wake_s", 0, 0, 86400, "600"),
     B("udp_on_demand", 0, "0"), B("udp_public", 0, "0"),
     B("login_nat_wait", 0, "1"),            /* patch 0009: 0, the calls start at login, their candidates after */
+    I("media_pace", 0, 0, 1000, "0"),       /* patch 0013: media frames paced at this % of the model (AnLiu media_pace) */
     NPF_KEY_END,
 };
 #undef S

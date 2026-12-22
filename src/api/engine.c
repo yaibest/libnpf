@@ -89,6 +89,7 @@ static int node_up(npf_t *n, const npf_options *o, char *err, size_t errcap)
         memset(&cfg, 0, sizeof cfg);
         cfg.offline = 1;
         cfg.udp_port = (int)npf_conf_int(&n->conf, "udp_port");
+        cfg.media_pace = (int)npf_conf_int(&n->conf, "media_pace");   /* (patch 0013) */
     } else if (npf_node_cfg_from_conf(&cfg, &n->conf) < 0) {
         snprintf(err, errcap, "config: root keys and a server list are needed");
         return NPF_EFAIL;

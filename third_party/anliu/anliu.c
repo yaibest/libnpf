@@ -960,6 +960,7 @@ struct anl_s {
     void *alloc_user;
     uint32_t init_cwnd, dead_link, ts_window, keepalive_ms, idle_timeout_ms;
     int pace_rate_cfg;
+    uint32_t media_pace;                /* cfg.media_pace in BBR_UNIT (0: off): media paced at least this x the model */
     uint32_t start_cap;                 /* cfg.start_rate: pacing ceiling, raised by delivery (DESIGN 6.8); 0 = none */
     uint32_t pace_burst;
 
@@ -1896,6 +1897,17 @@ static int bbr_burst(const anl_t *w)
            w->lt.state == LT_WATCH && !bbr_queue_signal(w);
 }
 
+/* a semi stream (media frames) has data waiting to go */
+static int semi_queued(const anl_t *w)
+{
+    const anl_node *n;
+    for (n = w->slist.next; n != &w->slist; n = n->next) {
+        const anl_stream *st = STREAM_OF(n);
+        if (st->mode == ANL_SEMI && st->state != ANL_STREAM_CLOSED && st->nsnd_que > 0) return 1;
+    }
+    return 0;
+}
+
 static uint32_t compute_pace_rate(const anl_t *w)
 {
     /* gain * bottleneck bandwidth; before the first sample the initial window
@@ -1933,6 +1945,17 @@ static uint32_t compute_pace_rate(const anl_t *w)
        at, x 1.25 to find more (burst_bw, burst_on_acked) - to their end, when
        the ACKs of their first segments ended the app-limited period */
     if (bbr_burst(w) && (uint64_t)w->burst_bw * 5 / 4 > rate) rate = (uint64_t)w->burst_bw * 5 / 4;
+    /* cfg.media_pace: a frame paced at the model's rate (PROBE_BW, gain 1)
+       leaves over a whole frame interval or more, its encoder held to that
+       rate: every frame waited behind the one before (a remote screen at 40
+       ms RTT on a 50 Mbit/s path: 8..11 Mbit/s modelled, frames acked
+       100..350 ms after they were given). Frames go out at a multiple of it
+       while the path shows no queue and no policer; the average stays what
+       the encoder sends. A queue (bbr_queue_signal) gives the model back */
+    if (w->media_pace != 0 && w->btl_bw != 0 && w->lt.state == LT_WATCH && !bbr_queue_signal(w) && semi_queued(w)) {
+        uint64_t m = (uint64_t)bbr_bw(w) * w->media_pace / BBR_UNIT;
+        if (m > rate) rate = m;
+    }
     if (w->start_cap != 0 && rate > w->start_cap) rate = w->start_cap;
     if (w->pace_rate_cfg > 0 && rate > (uint64_t)w->pace_rate_cfg) rate = (uint64_t)w->pace_rate_cfg;
     return sat32(rate);
@@ -6978,6 +7001,7 @@ anl_t *anl_create(uint32_t conv, const anl_config *cfg, void *user)
     w->keepalive_ms = cfg->keepalive_ms > 0 ? (uint32_t)cfg->keepalive_ms : 0;
     w->idle_timeout_ms = cfg->idle_timeout_ms > 0 ? (uint32_t)cfg->idle_timeout_ms : 0;
     w->pace_rate_cfg = cfg->pace_rate;
+    w->media_pace = cfg->media_pace > 100 ? (uint32_t)umin32((uint32_t)cfg->media_pace, 1000) * BBR_UNIT / 100 : 0;
     w->pace_burst = cfg->pace_burst > 0 ? (uint32_t)cfg->pace_burst : 4 * w->mtu;
     if (cfg->start_rate > 0) {
         /* paced from the start, a window for START_WND_MS at that rate (a

@@ -910,6 +910,7 @@ int call_start_transport(npf_call *c)
      * time: an idle session on a lossy Wi-Fi ended now and then); a dead
      * path is the path manager's, in seconds (path_mgr.c) */
     cfg.idle_timeout_ms = 120000;
+    cfg.media_pace = c->n->cfg.media_pace;  /* (patch 0013) */
     c->anl = anl_create(c->conv, &cfg, c);
     npf_wipe(&cfg, sizeof cfg);
     if (!c->anl)

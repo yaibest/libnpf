@@ -116,3 +116,16 @@ How the projects build it: `add_subdirectory(third_party/libnpf EXCLUDE_FROM_ALL
   datagrams before outer framing, first and repeated DATA payload, parity, window probes, headers and padding.
   The remainder is control (including ACKs). BBR probes with ordinary data. Appended to the size-versioned
   `npf_media_stats` for YRemote's plan 09 B1. No changes on the wire or to pacing.
+
+- 0013 (`media-pace`): a key, `media_pace` (percent, 0..1000, default 0: upstream's), carried to AnLiu's new
+  `anl_config.media_pace`. In PROBE_BW the pacing gain is 1.0, so a media frame left at the model's average rate
+  and the next one waited behind it; the encoder, held to what the model allowed, sent no more, and on a path whose
+  RTT is longer than the frame interval the rate samples (at least min_rtt long) span the gaps between frames and
+  read what the encoder sent: the model never rose. A remote screen at 40 ms RTT on a 50 Mbit/s path (YRemote's
+  lab) was modelled at 7-14 Mbit/s, frames acknowledged 100-350 ms after they were given, the picture blocky.
+  With the key set, while a semi stream has data queued, the path shows no queue (`bbr_queue_signal`) and no
+  policer (`LT_WATCH`), sending is paced at least `media_pace` % of the model (`compute_pace_rate`); the average
+  stays what the encoder sends, a frame leaves in a fraction of its interval (a real-time pacer's multiple). A queue
+  gives the model back. YRemote sets 250: the same path modelled at 42-44 Mbit/s, the encoder at 32-35 Mbit/s
+  (was 13-17 scrolling, 6-8 after a still spell), capture -> decoded p95 53-55 ms scrolling (was 73-79), 73-75 ms
+  for a new page after a still spell (was 195-213); a 10 Mbit/s path no worse (p95 75 / 187 ms, was 77 / 195). Direct nodes read it too (`node_up`). Worth sending upstream.

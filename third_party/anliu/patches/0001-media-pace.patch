@@ -1,0 +1,85 @@
+0001-media-pace（2026-12-22，libnpf 0013）
+
+原因：PROBE_BW 的步进增益是 1.0，媒体帧按模型的平均速率发出，后一帧等前一帧；编码器
+按模型给的码率编，发得不多，RTT 长于帧间隔的路径上每个速率样本（至少 min_rtt 长）跨过
+帧之间的空隙，量到的是编码器发了多少，模型升不上去。YRemote 实验台：40 ms RTT、50 Mbit/s
+的路上模型 7-14 Mbit/s，帧给出后 100-350 ms 才被确认，画面糊。
+改动：anl_config.media_pace（百分比，0 关，101..1000）。semi 流有数据排队、路径没有排队信号
+（bbr_queue_signal）、没有限速器（LT_WATCH）时，步进速率不低于模型的 media_pace %；平均速率
+仍是编码器发的那些。排队了就回到模型。
+验证：YRemote tools/lab（media_pace 250）：同一条路模型 42-44 Mbit/s，编码器 32-35 Mbit/s，
+一直滚动时截屏到解码 p95 53-55 ms（原 73-79），静止后翻到新页面 73-75 ms（原 195-213）；
+10 Mbit/s 的路不变差。
+
+diff --git a/anliu.c b/anliu.c
+index 666a85c..812cb55 100644
+--- a/anliu.c
++++ b/anliu.c
+@@ -960,6 +960,7 @@ struct anl_s {
+     void *alloc_user;
+     uint32_t init_cwnd, dead_link, ts_window, keepalive_ms, idle_timeout_ms;
+     int pace_rate_cfg;
++    uint32_t media_pace;                /* cfg.media_pace in BBR_UNIT (0: off): media paced at least this x the model */
+     uint32_t start_cap;                 /* cfg.start_rate: pacing ceiling, raised by delivery (DESIGN 6.8); 0 = none */
+     uint32_t pace_burst;
+ 
+@@ -1896,6 +1897,17 @@ static int bbr_burst(const anl_t *w)
+            w->lt.state == LT_WATCH && !bbr_queue_signal(w);
+ }
+ 
++/* a semi stream (media frames) has data waiting to go */
++static int semi_queued(const anl_t *w)
++{
++    const anl_node *n;
++    for (n = w->slist.next; n != &w->slist; n = n->next) {
++        const anl_stream *st = STREAM_OF(n);
++        if (st->mode == ANL_SEMI && st->state != ANL_STREAM_CLOSED && st->nsnd_que > 0) return 1;
++    }
++    return 0;
++}
++
+ static uint32_t compute_pace_rate(const anl_t *w)
+ {
+     /* gain * bottleneck bandwidth; before the first sample the initial window
+@@ -1933,6 +1945,17 @@ static uint32_t compute_pace_rate(const anl_t *w)
+        at, x 1.25 to find more (burst_bw, burst_on_acked) - to their end, when
+        the ACKs of their first segments ended the app-limited period */
+     if (bbr_burst(w) && (uint64_t)w->burst_bw * 5 / 4 > rate) rate = (uint64_t)w->burst_bw * 5 / 4;
++    /* cfg.media_pace: a frame paced at the model's rate (PROBE_BW, gain 1)
++       leaves over a whole frame interval or more, its encoder held to that
++       rate: every frame waited behind the one before (a remote screen at 40
++       ms RTT on a 50 Mbit/s path: 8..11 Mbit/s modelled, frames acked
++       100..350 ms after they were given). Frames go out at a multiple of it
++       while the path shows no queue and no policer; the average stays what
++       the encoder sends. A queue (bbr_queue_signal) gives the model back */
++    if (w->media_pace != 0 && w->btl_bw != 0 && w->lt.state == LT_WATCH && !bbr_queue_signal(w) && semi_queued(w)) {
++        uint64_t m = (uint64_t)bbr_bw(w) * w->media_pace / BBR_UNIT;
++        if (m > rate) rate = m;
++    }
+     if (w->start_cap != 0 && rate > w->start_cap) rate = w->start_cap;
+     if (w->pace_rate_cfg > 0 && rate > (uint64_t)w->pace_rate_cfg) rate = (uint64_t)w->pace_rate_cfg;
+     return sat32(rate);
+@@ -6978,6 +7001,7 @@ anl_t *anl_create(uint32_t conv, const anl_config *cfg, void *user)
+     w->keepalive_ms = cfg->keepalive_ms > 0 ? (uint32_t)cfg->keepalive_ms : 0;
+     w->idle_timeout_ms = cfg->idle_timeout_ms > 0 ? (uint32_t)cfg->idle_timeout_ms : 0;
+     w->pace_rate_cfg = cfg->pace_rate;
++    w->media_pace = cfg->media_pace > 100 ? (uint32_t)umin32((uint32_t)cfg->media_pace, 1000) * BBR_UNIT / 100 : 0;
+     w->pace_burst = cfg->pace_burst > 0 ? (uint32_t)cfg->pace_burst : 4 * w->mtu;
+     if (cfg->start_rate > 0) {
+         /* paced from the start, a window for START_WND_MS at that rate (a
+diff --git a/anliu.h b/anliu.h
+index 7efc086..46315cf 100644
+--- a/anliu.h
++++ b/anliu.h
+@@ -174,6 +174,11 @@ typedef struct anl_config {
+                                    an initial-window burst, so a first key frame goes out in one
+                                    flight without overrunning a shallow bottleneck; pace_burst
+                                    then defaults to one datagram (DESIGN 6.8) */
++    int media_pace;             /* percent; 0 (default) = off, 101..1000. While a semi stream has data
++                                   queued and the path shows no queue and no policer, sending is paced
++                                   at least this much of the bandwidth estimate: a frame leaves in a
++                                   fraction of a frame interval instead of at the average rate (a
++                                   real-time pacer's multiple, e.g. 250) */
+ } anl_config;
+ 
+ typedef struct anl_stream_opt {

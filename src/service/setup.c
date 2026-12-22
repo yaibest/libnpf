@@ -69,6 +69,7 @@ int npf_node_cfg_from_conf(npf_node_cfg *cfg, const npf_conf *conf)
         cfg->udp_public = (int)npf_conf_int(conf, "udp_public");
     }
     cfg->login_nat_wait = (int)npf_conf_int(conf, "login_nat_wait");   /* (patch 0009) */
+    cfg->media_pace = (int)npf_conf_int(conf, "media_pace");           /* (patch 0013) */
     cfg->doh_servers = npf_conf_get(conf, "doh_servers", NULL);
     cfg->remote_off = npf_conf_int(conf, "remote_access") == 1;     /* on|off (security.md 8.7) */
     cfg->home_off = npf_conf_int(conf, "home_bind") == 1;     /* auto|off (home-binding.md 17.1) */
