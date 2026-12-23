@@ -401,7 +401,7 @@ static int frame_run(npf_t *n, void *arg)
     npf_med *m = npf_media_find(n, x->id);
     if (!m)
         return NPF_ENOENT;
-    return npf_call_media_send(m->call, m->lid, x->flags & NPF_FRAME_KEY, x->buf, x->len, x->t);
+    return npf_call_media_send(m->call, m->lid, x->flags & (NPF_FRAME_KEY | NPF_FRAME_KEEP), x->buf, x->len, x->t);
 }
 
 /* a frame queued from another thread: its copy follows */

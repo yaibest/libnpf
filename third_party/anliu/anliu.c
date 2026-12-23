@@ -676,6 +676,7 @@ typedef struct anl_seg {
     uint8_t  lost_cnt;      /* counted in lost_bytes (RACK marked it; undone if the original arrives) */
     uint8_t  flags;         /* F_HAS_FRAME | F_KEY (wire: first fragment only) */
     uint8_t  fkey;          /* semi: the frame is a key frame (every fragment) */
+    uint8_t  fkeep;         /* semi: ANL_FRAME_KEEP (every fragment; semi_kept) */
     uint8_t  rack_rtx;      /* the last transmission was a retransmission: RTX_RTO / RTX_RACK (spurious check) */
     uint8_t  rs_app;        /* delivery rate sample (BBR): sent while app-limited */
     char     data[];        /* len bytes (seg_new) */
@@ -5800,16 +5801,22 @@ static void abandon_through(anl_t *w, anl_stream *st, uint32_t frame_no)
  * resent them in a stream that looked like a policer to lt_policer, whose
  * ceiling then outlived the shortage (test_fec_capacity_recovery, 10% loss).
  * KEEP_MAX_MS bounds what is kept on a path that stopped (DESIGN 7.3).
+ * Without drop_until_key the same for the frames given with ANL_FRAME_KEEP:
+ * the application says which ones all the rest waits for.
  * started: seg's frame has segments out (seg in snd_buf, or not its first) */
 #define KEEP_MAX_MS 10000
-/* a key frame older than frame_no is out, not yet acknowledged */
-static int key_out_before(const anl_stream *st, uint32_t frame_no)
+static int semi_kept(const anl_stream *st, const anl_seg *seg)
+{
+    return seg->fkeep || (seg->fkey && ST_ON(st->cfg, STC_DROP_KEY));
+}
+/* a kept frame older than frame_no is out, not yet acknowledged */
+static int kept_out_before(const anl_stream *st, uint32_t frame_no)
 {
     anl_node *pos;
     for (pos = st->snd_buf.next; pos != &st->snd_buf; pos = pos->next) {
         const anl_seg *s = QENTRY(pos, anl_seg, node);
         if (tdiff(s->frame_no, frame_no) >= 0) return 0;
-        if (s->fkey) return 1;
+        if (semi_kept(st, s)) return 1;
     }
     return 0;
 }
@@ -5819,8 +5826,8 @@ static int semi_expired(const anl_t *w, const anl_stream *st, const anl_seg *seg
     if (st->mode != ANL_SEMI || !st->sm->max_age_ms) return 0;
     age = tdiff(w->current, seg->ts_enq);
     if (age <= st->sm->max_age_ms) return 0;
-    if (!ST_ON(st->cfg, STC_DROP_KEY) || age > KEEP_MAX_MS) return 1;
-    return !seg->fkey && (!started || !key_out_before(st, seg->frame_no));
+    if (age > KEEP_MAX_MS) return 1;
+    return !semi_kept(st, seg) && (!started || !kept_out_before(st, seg->frame_no));
 }
 
 /* a segment of a frame waiting to go, out of snd_queue: no sn yet
@@ -5852,22 +5859,22 @@ static void semi_replace_queued(anl_t *w, anl_stream *st)
     w->rate.tx_unsent += w->rate.purged_unsent - unsent0;
 }
 
-/* drop_until_key: the head of snd_queue is past max_age but kept
- * (semi_expired). The frames waiting behind it still expire, each with the
- * non-key frames after it up to the next key frame, as drop_frame does: left
- * there, the queue behind a kept frame grew for KEEP_MAX_MS */
+/* The head of snd_queue is past max_age but kept (semi_expired). The frames
+ * waiting behind it still expire, with drop_until_key each with the non-key
+ * frames after it up to the next key frame, as drop_frame does: left there,
+ * the queue behind a kept frame grew for KEEP_MAX_MS */
 static void semi_drop_behind(anl_t *w, anl_stream *st)
 {
     anl_node *pos, *next;
-    int cut = 0;
+    int cut = 0, gop = ST_ON(st->cfg, STC_DROP_KEY);
     for (pos = st->snd_queue.next; pos != &st->snd_queue; pos = next) {
         anl_seg *seg = QENTRY(pos, anl_seg, node);
         next = pos->next;
         if (seg->flags & F_HAS_FRAME) {
-            if (cut && seg->fkey) { cut = 0; ST_CLR(st->trk, STT_DROPPING); }
+            if (cut && (seg->fkey || !gop)) { cut = 0; ST_CLR(st->trk, STT_DROPPING); }
             if (!cut) {
-                if (semi_expired(w, st, seg, 0)) { cut = 1; ST_SET(st->trk, STT_DROPPING); }
-                else if (!seg->fkey) break;     /* kept key frames aside, younger from here on */
+                if (semi_expired(w, st, seg, 0)) { cut = 1; if (gop) ST_SET(st->trk, STT_DROPPING); }
+                else if (!semi_kept(st, seg)) break;    /* kept frames aside, younger from here on */
             }
             if (cut) st->frames_dropped++;
         }
@@ -5900,7 +5907,7 @@ static void semi_drop_check(anl_t *w, anl_stream *st)
         head = qfirst_seg(&st->snd_queue);
         if (head == NULL) break;
         if (!semi_expired(w, st, head, !(head->flags & F_HAS_FRAME))) {
-            if (ST_ON(st->cfg, STC_DROP_KEY) && st->sm->max_age_ms && tdiff(w->current, head->ts_enq) > st->sm->max_age_ms)
+            if (st->sm->max_age_ms && tdiff(w->current, head->ts_enq) > st->sm->max_age_ms)
                 semi_drop_behind(w, st);        /* kept past max_age: what waits behind it does not */
             break;
         }
@@ -7090,7 +7097,10 @@ static void path_rate_reset(anl_t *w)
  * on the old applies - RTT, RTO, the bandwidth model, the policer detection and
  * RACK's evidence start again as on a new connection. What is in flight may
  * have been lost on the old path (or still sit in a queue of the new one):
- * everything unacknowledged is retransmitted once, at the new RTO's size */
+ * everything unacknowledged is retransmitted once, at the new RTO's size.
+ * Not the frames kept for the old path (ANL_FRAME_KEEP) once past max_age:
+ * several large ones, given while it was dying, came first on the new one,
+ * four seconds old */
 void anl_path_moved(anl_t *w)
 {
     anl_stream *st;
@@ -7104,7 +7114,9 @@ void anl_path_moved(anl_t *w)
             anl_seg *seg = QENTRY(pos, anl_seg, node);
             seg->rto = (uint32_t)w->rx_rto;
             seg->resendts = w->current;
+            seg->fkeep = 0;
         }
+        for (pos = st->snd_queue.next; pos != &st->snd_queue; pos = pos->next) QENTRY(pos, anl_seg, node)->fkeep = 0;
         st->rto_next = w->current;
     }
 }
@@ -7884,6 +7896,7 @@ int anl_stream_send_frame(anl_stream_t *st, int flags, const char *buf, int len,
         seg->frame_no = fno;
         seg->flags = pos == pending.next ? (uint8_t)(F_HAS_FRAME | (key ? F_KEY : 0)) : 0;
         seg->fkey = (uint8_t)key;
+        seg->fkeep = (flags & ANL_FRAME_KEEP) != 0;
     }
     /* The list is still private here; publish metadata with the full frame. */
     st->sm->frame_next++;

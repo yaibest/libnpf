@@ -297,6 +297,59 @@ static int path_moved(void)
     anl_release(w);
     return 0;
 }
+/* ANL_FRAME_KEEP (ycode's patch 0015): a stream without drop_until_key whose
+ * path takes longer than max_age for a large frame. Without the flag the
+ * sender gives it up half sent, with it not before KEEP_MAX_MS; what waits
+ * behind it still expires, each frame by itself, and nothing refuses the next */
+static int frame_keep(void)
+{
+    int flags;
+    for (flags = ANL_FRAME_KEY; flags <= (ANL_FRAME_KEY | ANL_FRAME_KEEP); flags += ANL_FRAME_KEEP) {
+        anl_config cfg;
+        anl_stream_opt opt;
+        anl_stream *s;
+        anl_stream_stats ss;
+        anl_t *w;
+        char data[60000] = {0};
+        uint32_t now = 1000, end;
+        int err, kept = (flags & ANL_FRAME_KEEP) != 0;
+        anl_config_default(&cfg, ANL_ROLE_CLIENT);
+        w = anl_create(123, &cfg, NULL);
+        REQUIRE(w);
+        anl_setoutput(w, no_output);
+        anl_stream_opt_default(&opt, ANL_SEMI);
+        opt.fec = 0;
+        s = anl_stream_open(w, &opt, &err);
+        REQUIRE(s && opt.max_age_ms == 500 && !opt.drop_until_key);
+        anl_update(w, now);
+        REQUIRE(anl_stream_send_frame(s, flags, data, sizeof data, NULL) == ANL_OK);
+        anl_flush(w);
+        REQUIRE(s->nsnd_buf && s->nsnd_que);        /* started: more than the first window */
+        REQUIRE(anl_stream_send_frame(s, 0, data, 100, NULL) == ANL_OK);
+        for (end = now + 400; now < end; now += 10) anl_update(w, now);
+        REQUIRE(anl_stream_get_stats(s, &ss) == ANL_OK && ss.frames_dropped == 0);
+        REQUIRE(anl_stream_send_frame(s, 0, data, 100, NULL) == ANL_OK);
+        for (end = now + 300; now < end; now += 10) anl_update(w, now);
+        REQUIRE(anl_stream_get_stats(s, &ss) == ANL_OK);
+        REQUIRE(ss.frames_dropped == (kept ? 1u : 2u));     /* the first small one; the large one with it */
+        REQUIRE((s->nsnd_buf + s->nsnd_que > 40) == kept);
+        REQUIRE(anl_stream_send_frame(s, 0, data, 100, NULL) == ANL_OK);
+        for (end = now + 9000; now < end; now += 10) anl_update(w, now);
+        REQUIRE((s->nsnd_buf + s->nsnd_que > 40) == kept);
+        for (end = now + 1000; now < end; now += 10) anl_update(w, now);
+        REQUIRE(s->nsnd_buf + s->nsnd_que == 0);    /* the path stopped: not for ever */
+        /* nor on another path: what was kept for the old one is too old there, a new one is not */
+        REQUIRE(anl_stream_send_frame(s, flags, data, sizeof data, NULL) == ANL_OK);
+        for (end = now + 600; now < end; now += 10) anl_update(w, now);
+        REQUIRE((s->nsnd_buf + s->nsnd_que > 40) == kept);
+        anl_path_moved(w);
+        REQUIRE(anl_stream_send_frame(s, flags, data, 5000, NULL) == ANL_OK);
+        for (end = now + 100; now < end; now += 10) anl_update(w, now);
+        REQUIRE(s->nsnd_buf + s->nsnd_que > 0 && s->nsnd_buf + s->nsnd_que < 10);
+        anl_release(w);
+    }
+    return 0;
+}
 int main(int argc, char **argv)
 {
     int failures = 0;
@@ -310,5 +363,6 @@ int main(int argc, char **argv)
     if (!argv[1] || strcmp(argv[1], "receive_limits") == 0) failures += receive_limits();
     if (!argv[1] || strcmp(argv[1], "no_deadline") == 0) failures += no_deadline();
     if (!argv[1] || strcmp(argv[1], "path_moved") == 0) failures += path_moved();
+    if (!argv[1] || strcmp(argv[1], "frame_keep") == 0) failures += frame_keep();
     return failures != 0;
 }

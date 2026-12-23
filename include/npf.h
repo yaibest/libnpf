@@ -113,7 +113,8 @@ enum {
 
 enum { NPF_ROLE_NODE = 0, NPF_ROLE_CLIENT = 1, NPF_ROLE_DIRECT = 2 };
 enum { NPF_LEVEL_TRACE = 0, NPF_LEVEL_DEBUG, NPF_LEVEL_INFO, NPF_LEVEL_WARN, NPF_LEVEL_ERROR };
-enum { NPF_FRAME_KEY = 1 };
+enum { NPF_FRAME_KEY = 1,
+       NPF_FRAME_KEEP = 2 };           /* npf_media_send: not dropped for max_age_ms, for up to 10 s */
 #define NPF_MEDIA_FRAME_MAX (4u << 20)     /* bytes per frame */
 #define NPF_MEDIA_SEND_QUEUE (16u << 20)   /* bytes of frames queued from other threads, per instance */
 
@@ -1165,7 +1166,11 @@ NPF_API int npf_media_open(npf_t *n, uint32_t session, const npf_media_opt *o, u
  * the frame is copied and queued and the call does not wait: NPF_OK when
  * queued, NPF_EBUSY when NPF_MEDIA_SEND_QUEUE bytes or 4096 frames wait;
  * later failures only drop the frame. From a callback it is sent at once
- * and errors are returned. */
+ * and errors are returned.
+ * flags: NPF_FRAME_KEY, and NPF_FRAME_KEEP for a frame the next ones are of
+ * no use without (a key frame on a path that takes longer than max_age_ms
+ * for it): it goes on until it is there. With drop_until_key every key
+ * frame is kept anyway. Send little behind one: what waits still expires. */
 NPF_API int npf_media_send(npf_t *n, uint32_t media, int flags, const void *frame, size_t len);
 NPF_API int npf_media_stats_get_size(npf_t *n, uint32_t media, npf_media_stats *out, size_t size);
 #define npf_media_stats_get(n, media, out) npf_media_stats_get_size((n), (media), (out), sizeof *(out))

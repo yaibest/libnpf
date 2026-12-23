@@ -146,3 +146,14 @@ How the projects build it: `add_subdirectory(third_party/libnpf EXCLUDE_FROM_ALL
   more from 2 s on, the picture frozen 4.3-5.8 s in all (was 7.5-8.3; 3 s of it are the silence itself). Not
   limited: 4.0-4.4 s in all (was 4.3-5.2). Tests: `test_path_health.c` (`moved`), `test_anliu_audit.c` (`path_moved`).
   Worth sending upstream.
+
+- 0015 (`frame-keep`): a flag of `npf_media_send`, `NPF_FRAME_KEEP` (AnLiu patch 0003, `ANL_FRAME_KEEP`): this frame is
+  not given up for `max_age_ms`, for up to 10 s, nor what was sent behind it; what still waits behind it expires as
+  before. Upstream keeps key frames only on a stream with `drop_until_key`. An application that sees to its recovery
+  itself has that off (YRemote: its viewer skips to a frame it can decode by the frame's own header), and then on a path
+  slower than a key frame per `max_age_ms` every key frame was given up half sent and asked for the next: over a relay
+  of 1.5 Mbit/s YRemote's 75 KB key frames gave 0 to 1 fps for as long as the connection lasted, two times of three.
+  Kept until the path moves (`anl_path_moved`): several of 200 KB, given while the direct path was dying, came over the
+  relay first, 4 s old. With it such a relay shows 50 to 66 fps from 3 s after the login on. Nothing changes for frames
+  without the flag, for `drop_until_key` streams, or on the wire (sending side only: an older peer takes them as they
+  come). Test: `test_anliu_audit.c` (`frame_keep`). Worth sending upstream.

@@ -1,0 +1,156 @@
+0003-frame-keep（2026-12-23，libnpf 0015）
+
+原因：半可靠流的一帧过了 max_age 就放弃，发了一半也放弃；只有开着 drop_until_key 时关键帧才留
+（上游 074bee5）。自己管恢复的应用（YRemote 按自己的帧头跳到能独立解的帧）关着它，于是在比
+“每 max_age 一个关键帧”还慢的路上，每个关键帧都发到一半被放弃，又要下一个，一帧也到不了：
+YRemote 实验台，1.5 Mbit/s 的中转，75 KB 的关键帧，三次里两次一直是 0-1 fps。
+改动：anl_stream_send_frame 的标志 ANL_FRAME_KEEP：这一帧不因 max_age 放弃（最多 10 s），排在它
+后面、已经发出去的也不放弃（规则和 drop_until_key 的关键帧一样，semi_kept）；还没发的照样过期，
+没有 drop_until_key 时一帧一帧地过期。换路（anl_path_moved）后不再保留：直连断开时攒下的几个
+大帧先在中转上重发，到的时候已经 4 s 旧。没有这个标志的帧和开着 drop_until_key 的流行为不变。
+验证：tests/unit/test_anliu_audit.c 的 frame_keep（不带标志照旧放弃，带标志留到 10 s，后面的照样
+过期，换路后不留）；YRemote 的数字见 README.ycode.md 的 0015。
+
+diff --git a/anliu.c b/anliu.c
+index c7e3838..0b34050 100644
+--- a/anliu.c
++++ b/anliu.c
+@@ -676,6 +676,7 @@ typedef struct anl_seg {
+     uint8_t  lost_cnt;      /* counted in lost_bytes (RACK marked it; undone if the original arrives) */
+     uint8_t  flags;         /* F_HAS_FRAME | F_KEY (wire: first fragment only) */
+     uint8_t  fkey;          /* semi: the frame is a key frame (every fragment) */
++    uint8_t  fkeep;         /* semi: ANL_FRAME_KEEP (every fragment; semi_kept) */
+     uint8_t  rack_rtx;      /* the last transmission was a retransmission: RTX_RTO / RTX_RACK (spurious check) */
+     uint8_t  rs_app;        /* delivery rate sample (BBR): sent while app-limited */
+     char     data[];        /* len bytes (seg_new) */
+@@ -5800,16 +5801,22 @@ static void abandon_through(anl_t *w, anl_stream *st, uint32_t frame_no)
+  * resent them in a stream that looked like a policer to lt_policer, whose
+  * ceiling then outlived the shortage (test_fec_capacity_recovery, 10% loss).
+  * KEEP_MAX_MS bounds what is kept on a path that stopped (DESIGN 7.3).
++ * Without drop_until_key the same for the frames given with ANL_FRAME_KEEP:
++ * the application says which ones all the rest waits for.
+  * started: seg's frame has segments out (seg in snd_buf, or not its first) */
+ #define KEEP_MAX_MS 10000
+-/* a key frame older than frame_no is out, not yet acknowledged */
+-static int key_out_before(const anl_stream *st, uint32_t frame_no)
++static int semi_kept(const anl_stream *st, const anl_seg *seg)
++{
++    return seg->fkeep || (seg->fkey && ST_ON(st->cfg, STC_DROP_KEY));
++}
++/* a kept frame older than frame_no is out, not yet acknowledged */
++static int kept_out_before(const anl_stream *st, uint32_t frame_no)
+ {
+     anl_node *pos;
+     for (pos = st->snd_buf.next; pos != &st->snd_buf; pos = pos->next) {
+         const anl_seg *s = QENTRY(pos, anl_seg, node);
+         if (tdiff(s->frame_no, frame_no) >= 0) return 0;
+-        if (s->fkey) return 1;
++        if (semi_kept(st, s)) return 1;
+     }
+     return 0;
+ }
+@@ -5819,8 +5826,8 @@ static int semi_expired(const anl_t *w, const anl_stream *st, const anl_seg *seg
+     if (st->mode != ANL_SEMI || !st->sm->max_age_ms) return 0;
+     age = tdiff(w->current, seg->ts_enq);
+     if (age <= st->sm->max_age_ms) return 0;
+-    if (!ST_ON(st->cfg, STC_DROP_KEY) || age > KEEP_MAX_MS) return 1;
+-    return !seg->fkey && (!started || !key_out_before(st, seg->frame_no));
++    if (age > KEEP_MAX_MS) return 1;
++    return !semi_kept(st, seg) && (!started || !kept_out_before(st, seg->frame_no));
+ }
+ 
+ /* a segment of a frame waiting to go, out of snd_queue: no sn yet
+@@ -5852,22 +5859,22 @@ static void semi_replace_queued(anl_t *w, anl_stream *st)
+     w->rate.tx_unsent += w->rate.purged_unsent - unsent0;
+ }
+ 
+-/* drop_until_key: the head of snd_queue is past max_age but kept
+- * (semi_expired). The frames waiting behind it still expire, each with the
+- * non-key frames after it up to the next key frame, as drop_frame does: left
+- * there, the queue behind a kept frame grew for KEEP_MAX_MS */
++/* The head of snd_queue is past max_age but kept (semi_expired). The frames
++ * waiting behind it still expire, with drop_until_key each with the non-key
++ * frames after it up to the next key frame, as drop_frame does: left there,
++ * the queue behind a kept frame grew for KEEP_MAX_MS */
+ static void semi_drop_behind(anl_t *w, anl_stream *st)
+ {
+     anl_node *pos, *next;
+-    int cut = 0;
++    int cut = 0, gop = ST_ON(st->cfg, STC_DROP_KEY);
+     for (pos = st->snd_queue.next; pos != &st->snd_queue; pos = next) {
+         anl_seg *seg = QENTRY(pos, anl_seg, node);
+         next = pos->next;
+         if (seg->flags & F_HAS_FRAME) {
+-            if (cut && seg->fkey) { cut = 0; ST_CLR(st->trk, STT_DROPPING); }
++            if (cut && (seg->fkey || !gop)) { cut = 0; ST_CLR(st->trk, STT_DROPPING); }
+             if (!cut) {
+-                if (semi_expired(w, st, seg, 0)) { cut = 1; ST_SET(st->trk, STT_DROPPING); }
+-                else if (!seg->fkey) break;     /* kept key frames aside, younger from here on */
++                if (semi_expired(w, st, seg, 0)) { cut = 1; if (gop) ST_SET(st->trk, STT_DROPPING); }
++                else if (!semi_kept(st, seg)) break;    /* kept frames aside, younger from here on */
+             }
+             if (cut) st->frames_dropped++;
+         }
+@@ -5900,7 +5907,7 @@ static void semi_drop_check(anl_t *w, anl_stream *st)
+         head = qfirst_seg(&st->snd_queue);
+         if (head == NULL) break;
+         if (!semi_expired(w, st, head, !(head->flags & F_HAS_FRAME))) {
+-            if (ST_ON(st->cfg, STC_DROP_KEY) && st->sm->max_age_ms && tdiff(w->current, head->ts_enq) > st->sm->max_age_ms)
++            if (st->sm->max_age_ms && tdiff(w->current, head->ts_enq) > st->sm->max_age_ms)
+                 semi_drop_behind(w, st);        /* kept past max_age: what waits behind it does not */
+             break;
+         }
+@@ -7090,7 +7097,10 @@ static void path_rate_reset(anl_t *w)
+  * on the old applies - RTT, RTO, the bandwidth model, the policer detection and
+  * RACK's evidence start again as on a new connection. What is in flight may
+  * have been lost on the old path (or still sit in a queue of the new one):
+- * everything unacknowledged is retransmitted once, at the new RTO's size */
++ * everything unacknowledged is retransmitted once, at the new RTO's size.
++ * Not the frames kept for the old path (ANL_FRAME_KEEP) once past max_age:
++ * several large ones, given while it was dying, came first on the new one,
++ * four seconds old */
+ void anl_path_moved(anl_t *w)
+ {
+     anl_stream *st;
+@@ -7104,7 +7114,9 @@ void anl_path_moved(anl_t *w)
+             anl_seg *seg = QENTRY(pos, anl_seg, node);
+             seg->rto = (uint32_t)w->rx_rto;
+             seg->resendts = w->current;
++            seg->fkeep = 0;
+         }
++        for (pos = st->snd_queue.next; pos != &st->snd_queue; pos = pos->next) QENTRY(pos, anl_seg, node)->fkeep = 0;
+         st->rto_next = w->current;
+     }
+ }
+@@ -7884,6 +7896,7 @@ int anl_stream_send_frame(anl_stream_t *st, int flags, const char *buf, int len,
+         seg->frame_no = fno;
+         seg->flags = pos == pending.next ? (uint8_t)(F_HAS_FRAME | (key ? F_KEY : 0)) : 0;
+         seg->fkey = (uint8_t)key;
++        seg->fkeep = (flags & ANL_FRAME_KEEP) != 0;
+     }
+     /* The list is still private here; publish metadata with the full frame. */
+     st->sm->frame_next++;
+diff --git a/anliu.h b/anliu.h
+index 0b2ad11..c89c535 100644
+--- a/anliu.h
++++ b/anliu.h
+@@ -98,6 +98,9 @@ extern "C" {
+                                        fec_deadline_ms and the path loses packets (DESIGN 8.6) */
+ 
+ #define ANL_FRAME_KEY       1       /* key frame */
++#define ANL_FRAME_KEEP      2       /* sending: not given up for max_age_ms, up to 10 s (nor a frame sent
++                                       behind one still out), as a key frame with drop_until_key;
++                                       until the path moves (anl_path_moved) */
+ 
+ /* stream states as reported by anl_stream_get_stats */
+ #define ANL_STREAM_OPENING  0       /* opened here, nothing heard from the peer yet (data is sent anyway) */
+@@ -400,7 +403,8 @@ void     anl_set_user(anl_t *w, void *user);            /* the user given to anl
+ void    *anl_get_user(const anl_t *w);
+ /* The datagrams go another way now over the same kind of carrier (a direct
+  * path lost, a relay carries on): as a switch of ANL_OPT_CARRIER, the RTT, RTO
+- * and bandwidth model start over and what is unacknowledged is sent once more */
++ * and bandwidth model start over and what is unacknowledged is sent once more
++ * (but no frame past max_age_ms, ANL_FRAME_KEEP or not) */
+ void     anl_path_moved(anl_t *w);
+ void     anl_release(anl_t *w);
+ void     anl_setoutput(anl_t *w, anl_output_fn output);

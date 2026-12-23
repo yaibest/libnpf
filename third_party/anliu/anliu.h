@@ -98,6 +98,9 @@ extern "C" {
                                        fec_deadline_ms and the path loses packets (DESIGN 8.6) */
 
 #define ANL_FRAME_KEY       1       /* key frame */
+#define ANL_FRAME_KEEP      2       /* sending: not given up for max_age_ms, up to 10 s (nor a frame sent
+                                       behind one still out), as a key frame with drop_until_key;
+                                       until the path moves (anl_path_moved) */
 
 /* stream states as reported by anl_stream_get_stats */
 #define ANL_STREAM_OPENING  0       /* opened here, nothing heard from the peer yet (data is sent anyway) */
@@ -400,7 +403,8 @@ void     anl_set_user(anl_t *w, void *user);            /* the user given to anl
 void    *anl_get_user(const anl_t *w);
 /* The datagrams go another way now over the same kind of carrier (a direct
  * path lost, a relay carries on): as a switch of ANL_OPT_CARRIER, the RTT, RTO
- * and bandwidth model start over and what is unacknowledged is sent once more */
+ * and bandwidth model start over and what is unacknowledged is sent once more
+ * (but no frame past max_age_ms, ANL_FRAME_KEEP or not) */
 void     anl_path_moved(anl_t *w);
 void     anl_release(anl_t *w);
 void     anl_setoutput(anl_t *w, anl_output_fn output);

@@ -502,7 +502,7 @@ int npf_media_send_frame(npf_media *m, uint32_t id, int flags, const void *buf, 
     s = m->st[i];
     if (!t_submit || t_submit > now)
         t_submit = now;
-    if (s->max_age_ms > 0 && now - t_submit > s->max_age_ms) {
+    if (s->max_age_ms > 0 && !(flags & NPF_FRAME_KEEP) && now - t_submit > s->max_age_ms) {
         s->dropped++;                       /* too old already (it waited for the library's thread) */
         if (s->drop_until_key)
             s->need_key = 1;
@@ -515,7 +515,8 @@ int npf_media_send_frame(npf_media *m, uint32_t id, int flags, const void *buf, 
         }
         s->need_key = 0;
     }
-    r = anl_stream_send_frame(s->s, flags & NPF_FRAME_KEY ? ANL_FRAME_KEY : 0, buf, (int)len, NULL);
+    r = anl_stream_send_frame(s->s, (flags & NPF_FRAME_KEY ? ANL_FRAME_KEY : 0) | (flags & NPF_FRAME_KEEP ? ANL_FRAME_KEEP : 0),
+                              buf, (int)len, NULL);
     m->io.kick(m->arg);
     if (r < 0 && r != ANL_EDROPPED)
         return r == ANL_ECLOSED ? NPF_CALL_ESTATE : NPF_CALL_ETOOBIG;
