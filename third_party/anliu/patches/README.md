@@ -9,6 +9,7 @@ libnpf 不修改 AnLiu 的公开仓库（[github.com/wanghengwen/AnLiu](https://
 当前补丁：
 
 - `0001-media-pace`（2026-12-22，libnpf 0013）：`anl_config.media_pace`，媒体帧按模型的倍数步进（原因和验证写在补丁开头）。
+- `0002-path-moved`（2026-12-23，libnpf 0014）：`anl_path_moved()`，同一种载体换了一条路（直连断开、改走 UDP 中转），量过的从头来（原因和验证写在补丁开头）。
 
 - `0001-keep-started-frames`（2026-11-16）已由上游 074bee5 合入（改为只保留关键帧：保留全部已开始发送的帧会在容量不足、有丢包时反复重传，被限速器检测误判为限速，上游 `test_fec_capacity_recovery` 失败）。接收端的 `rcv_deadline_ms = 0` 仍由 libnpf 设置（`src/stream/media.c`，测试 `tests/unit/test_anliu_audit.c` 的 `no_deadline`）。
 （`0001-atomic-send-and-input-length` 已由上游 6986761 合入，2026-10-25，编号从 0001 重新开始。）

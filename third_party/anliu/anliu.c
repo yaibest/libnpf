@@ -7064,11 +7064,51 @@ void anl_setoutput(anl_t *w, anl_output_fn output)
     if (w) w->output = output;
 }
 
+/* What target_rate and the parity were judged by, as on a new connection
+ * too: the path left delivered nothing while it died, which reads as a
+ * bottleneck slower than the media (capacity_short) and as loss - held for
+ * tens of seconds against the path that replaced it, the target following
+ * a source that followed the target down. The payload counters run on */
+static void path_rate_reset(anl_t *w)
+{
+    uint64_t tx_unsent = w->rate.tx_unsent, delivered = w->rate.delivered_pay, purged = w->rate.purged_unsent;
+    uint32_t share = w->rate.share;
+    memset(&w->rate, 0, sizeof(w->rate));
+    w->rate.tx_unsent = tx_unsent;
+    w->rate.delivered_pay = delivered;
+    w->rate.purged_unsent = purged;
+    w->rate.share = share;
+    rate_rebase(w);
+    w->fl_sent = w->fl_lost = w->fec_loss = w->fec_loss_ts = 0;
+    w->fec_loss_valid = 0;
+    w->fl_win++;                    /* the losses counted in this window are gone with it (fl_prov) */
+    w->par_tokens = 0;
+    w->par_rate = PAR_RATE_NONE;
+}
+
 /* A carrier switch (DESIGN 10.1): the path is another one, so nothing measured
  * on the old applies - RTT, RTO, the bandwidth model, the policer detection and
  * RACK's evidence start again as on a new connection. What is in flight may
  * have been lost on the old path (or still sit in a queue of the new one):
  * everything unacknowledged is retransmitted once, at the new RTO's size */
+void anl_path_moved(anl_t *w)
+{
+    anl_stream *st;
+    anl_node *n, *nx;
+    if (w == NULL) return;
+    path_model_reset(w);
+    path_rate_reset(w);
+    FOR_EACH_STREAM(w, st, n, nx) {
+        anl_node *pos;
+        for (pos = st->snd_buf.next; pos != &st->snd_buf; pos = pos->next) {
+            anl_seg *seg = QENTRY(pos, anl_seg, node);
+            seg->rto = (uint32_t)w->rx_rto;
+            seg->resendts = w->current;
+        }
+        st->rto_next = w->current;
+    }
+}
+
 static void carrier_switch(anl_t *w, int carrier)
 {
     anl_stream *st;
@@ -7080,16 +7120,10 @@ static void carrier_switch(anl_t *w, int carrier)
         w->rec.cc_ignore_loss = 1;
         w->rec.rto_min = umax32(w->rec.rto_min, STREAM_RTO_MIN);
     }
-    path_model_reset(w);
+    anl_path_moved(w);
+    if (carrier != ANL_CARRIER_STREAM) return;
     FOR_EACH_STREAM(w, st, n, nx) {
-        anl_node *pos;
-        for (pos = st->snd_buf.next; pos != &st->snd_buf; pos = pos->next) {
-            anl_seg *seg = QENTRY(pos, anl_seg, node);
-            seg->rto = (uint32_t)w->rx_rto;
-            seg->resendts = w->current;
-        }
-        st->rto_next = w->current;
-        if (carrier == ANL_CARRIER_STREAM && ST_ON(st->cfg, STC_FEC)) fec_pause_drop(st);
+        if (ST_ON(st->cfg, STC_FEC)) fec_pause_drop(st);
     }
 }
 

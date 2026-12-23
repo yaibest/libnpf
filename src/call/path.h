@@ -149,6 +149,7 @@ typedef struct npf_pm {
     int64_t   peer_silent_at;       /* ... when it was told (the long one: PU_PEER_LONG_MS - PM_PEER_BUSY_MS after) */
     int64_t   peer_busy_since;      /* data in flight since (pm_peer_quiet); 0 none in flight */
     int64_t   check_at;             /* pm_check again */
+    int       by;                   /* 1 + the kind of the path the data gets through by (pm_moved), 0 none yet */
     /* pm_decide's: the steps this loss of the UDP relay has had (PM_IN_PORTS,
      * PM_IN_PUNCH, PM_T_RETRY), the wait act_at ends (PM_IN_PORTS,
      * PM_IN_PUNCH, PM_W_STANDBY, PM_W_PROBE; on the WS relay: UDP tried
@@ -176,7 +177,16 @@ enum { PM_NONE, PM_NEED_UDP, PM_NEED_WS, PM_NEED_WS_ELSEWHERE, PM_NEED_UDP_BACK,
 #define PM_PEER_IDLE_MS 30000       /* ... or this long without (AnLiu's keepalive is 15 s): silent */
 #define PM_IDLE_ASK_MS  3000        /* the direct path in doubt from idle silence, no relay: its probes first, a relay
                                      * asked for when none echoed in this (a lost keepalive is no reason for one) */
+#define PM_MOVED_MS     500         /* the direct path in doubt, its checks unanswered this long, the peer heard meanwhile:
+                                     * the relay carries the data now */
 int pm_decide(npf_pm *m, unsigned in, int64_t now);
+
+/* The data got through by the direct path and does by the UDP relay now
+ * (ycode's patch 0014): given up, or in doubt for PM_MOVED_MS with the peer
+ * heard since. 1, once: what AnLiu measured is the other path's
+ * (anl_path_moved). Not the other way (a shorter path's round trips count at
+ * once); to and from the WS relay the carrier changes, AnLiu starts over then */
+int pm_moved(npf_pm *m, int64_t now);
 
 /* the peer's silence (call_peer_watch): from when it counts, *quiet the
  * limit. With data in flight PM_PEER_BUSY_MS from the later of the peer's

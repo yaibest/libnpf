@@ -129,3 +129,20 @@ How the projects build it: `add_subdirectory(third_party/libnpf EXCLUDE_FROM_ALL
   gives the model back. YRemote sets 250: the same path modelled at 42-44 Mbit/s, the encoder at 32-35 Mbit/s
   (was 13-17 scrolling, 6-8 after a still spell), capture -> decoded p95 53-55 ms scrolling (was 73-79), 73-75 ms
   for a new page after a still spell (was 195-213); a 10 Mbit/s path no worse (p95 75 / 187 ms, was 77 / 195). Direct nodes read it too (`node_up`). Worth sending upstream.
+
+- 0014 (`path-moved`): the direct path lost, the data going by the UDP relay: AnLiu told (`anl_path_moved`, AnLiu patch
+  0002), and the path named by what carries the data. The carrier is the same (datagrams), so AnLiu went on with what it
+  had measured on the direct path: a 1 ms round trip that its expiry only renewed (`bbr_update_min_rtt`: a sample after
+  300 ms without data counts as a wake-up, and with few pictures every one is), so a window of a few packets on an 80 ms
+  relay; and the seconds in which nothing got through read as a bottleneck slower than the media (`capacity_short`), the
+  target sinking with what was sent. `pm_moved` says when, once: the direct path given up, or in doubt for `PM_MOVED_MS`
+  (500 ms: its checks unanswered) with the peer heard since; `anl_path_moved` then does what a switch to the WS carrier
+  did (the round trip, RTO and bandwidth model start over, what is unacknowledged goes out once more) and starts the
+  target, `capacity_short` and the loss estimate over too (at a carrier switch as well). `pm_code`, `pm_name` and
+  `pm_label` (npf.h's `path`) say the relay from then on, not 10 s later when the direct path is given up: an
+  application's own estimates are of the path it had. YRemote (its lab, a direct path cut, 40 ms round trip over the
+  relay, three times each at once with the version before): relay of 4 Mbit/s, 20 fps again 6.6, 8.0 and 10.9 s after
+  the silence was noticed, and never in 14 s two times of three on a busy machine, 0 to 4 fps until then; now 14 fps or
+  more from 2 s on, the picture frozen 4.3-5.8 s in all (was 7.5-8.3; 3 s of it are the silence itself). Not
+  limited: 4.0-4.4 s in all (was 4.3-5.2). Tests: `test_path_health.c` (`moved`), `test_anliu_audit.c` (`path_moved`).
+  Worth sending upstream.

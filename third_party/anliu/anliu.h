@@ -398,6 +398,10 @@ anl_t   *anl_create(uint32_t conv, const anl_config *cfg, void *user);
 uint32_t anl_conv(const anl_t *w);
 void     anl_set_user(anl_t *w, void *user);            /* the user given to anl_create, passed to the callbacks */
 void    *anl_get_user(const anl_t *w);
+/* The datagrams go another way now over the same kind of carrier (a direct
+ * path lost, a relay carries on): as a switch of ANL_OPT_CARRIER, the RTT, RTO
+ * and bandwidth model start over and what is unacknowledged is sent once more */
+void     anl_path_moved(anl_t *w);
 void     anl_release(anl_t *w);
 void     anl_setoutput(anl_t *w, anl_output_fn output);
 /* ANL_OPT_*: ANL_OK, ANL_EINVAL (unknown option or value out of range), or

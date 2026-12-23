@@ -326,10 +326,28 @@ int pm_decide(npf_pm *m, unsigned in, int64_t now)
     return PM_RETRY;
 }
 
+int pm_moved(npf_pm *m, int64_t now)
+{
+    const npf_path *p = m->primary;
+    int was = m->by;
+    if (m->fixed || !p)
+        return 0;
+    if (m->second && m->peer_rx > p->suspect_at && now - p->suspect_at >= PM_MOVED_MS)
+        p = m->second;
+    m->by = 1 + p->kind;
+    return was == 1 + PK_DIRECT && p->kind == PK_UDP_RELAY;
+}
+
+/* the path the data goes by: the relay beside a direct one it no longer gets through by (pm_moved) */
+static const npf_path *pm_by(const npf_pm *m)
+{
+    return m->second && m->by == 1 + m->second->kind ? m->second : m->primary;
+}
+
 const char *pm_name(const npf_pm *m)
 {
     static const char *const name[PK_N] = {"p2p", "relay", "ws relay"};
-    const npf_path *p = m->primary;
+    const npf_path *p = pm_by(m);
     if (m->fixed)
         return "direct";
     if (!p)
@@ -339,13 +357,15 @@ const char *pm_name(const npf_pm *m)
 
 const char *pm_label(const npf_pm *m)
 {
-    return m->fixed ? "Direct" : !m->primary ? "none" : m->primary->kind == PK_DIRECT ? "P2P" : "Relayed";
+    const npf_path *p = pm_by(m);
+    return m->fixed ? "Direct" : !p ? "none" : p->kind == PK_DIRECT ? "P2P" : "Relayed";
 }
 
 /* npf.h's NPF_PATH_DIRECT, _UDP_RELAY, _WS_RELAY are 1 + the kind (test_path.c) */
 int pm_code(const npf_pm *m)
 {
-    return m->fixed ? 1 + PK_DIRECT : m->primary ? 1 + m->primary->kind : 0;
+    const npf_path *p = pm_by(m);
+    return m->fixed ? 1 + PK_DIRECT : p ? 1 + p->kind : 0;
 }
 
 /* a new call's paths: none in use */
@@ -491,6 +511,11 @@ void pm_check(npf_call *c)
         path_direct_check(c);           /* a new nonce: only an echo of these counts */
     if (r == PM_DROP || r == PM_NEED_PATH_LOST) {
         call_p2p_drop(c);
+        anl_flush(c->anl);
+    }
+    if (pm_moved(m, now) && c->anl) {
+        npf_logd("call %s: the data goes by the relay now: its round trip and rate measured anew", c->call_id_s);
+        anl_path_moved(c->anl);
         anl_flush(c->anl);
     }
     if (r == PM_PROBE || r == PM_DROP || r == PM_NEED_PATH_LOST)

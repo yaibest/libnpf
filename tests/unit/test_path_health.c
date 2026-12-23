@@ -396,6 +396,40 @@ static void peer_quiet(void)
     CHECK(from == 5000, "unheard: from %lld", (long long)from);
 }
 
+/* which path the data gets through by (pm_moved, the names): the direct one
+ * in doubt until its checks went unanswered for PM_MOVED_MS and the peer was
+ * heard meanwhile, then the relay beside it, once; an echo gives the direct
+ * one back; given up, the relay */
+static void moved(void)
+{
+    fake *d = &f[PK_DIRECT], *u = &f[PK_UDP_RELAY];
+    int n;
+    start(D | U, 0);
+    CHECK(!pm_moved(&m, 1000) && pm_code(&m) == 1 + PK_DIRECT, "moved: the direct path up");
+    m.peer_rx = 2000;
+    pm_suspect(&m, &d->p, 5000);
+    CHECK(m.second == &u->p && !pm_moved(&m, 5000 + PM_MOVED_MS), "moved: the peer not heard since the doubt");
+    CHECK(strcmp(pm_name(&m), "p2p") == 0 && strcmp(pm_label(&m), "P2P") == 0, "moved: still the direct path's name");
+    m.peer_rx = 5100;
+    CHECK(!pm_moved(&m, 5000 + PM_MOVED_MS - 1) && pm_code(&m) == 1 + PK_DIRECT, "moved: too early");
+    CHECK(pm_moved(&m, 5000 + PM_MOVED_MS) && pm_code(&m) == 1 + PK_UDP_RELAY, "moved: the relay carries it");
+    CHECK(strcmp(pm_name(&m), "relay") == 0 && strcmp(pm_label(&m), "Relayed") == 0, "moved: the relay's name");
+    CHECK(!pm_moved(&m, 6500), "moved: told once");
+    pm_rt(&m, &d->p, 7000);
+    CHECK(!m.second && pm_code(&m) == 1 + PK_DIRECT && !pm_moved(&m, 7000), "moved: an echo, the direct path again");
+    /* given up before it counted as moved: then */
+    pm_suspect(&m, &d->p, 8000);
+    for (n = 0; d->p.health != PH_DEAD && n < 100; n++)
+        pm_tick(&m, 8000 + n * 500, 0, 200);
+    CHECK(d->p.health == PH_DEAD && m.primary == &u->p && pm_moved(&m, 20000) && !pm_moved(&m, 20001),
+          "moved: the direct path given up");
+    /* from the relay to a direct path, and with one path only: nothing */
+    pm_rt(&m, &d->p, 21000);
+    CHECK(!pm_moved(&m, 21000), "moved: not to the direct path");
+    start(U, 0);
+    CHECK(!pm_moved(&m, 1000) && !pm_moved(&m, 9000), "moved: the relay from the start");
+}
+
 int test_path_health(void)
 {
     int k;
@@ -413,6 +447,7 @@ int test_path_health(void)
     unproven();
     idle_ask();
     peer_quiet();
+    moved();
     pm_hook_suspect = NULL;
     pm_hook_probe = NULL;
     pm_hook_dead = NULL;

@@ -246,6 +246,57 @@ static int no_deadline(void)
     anl_release(w);
     return 0;
 }
+/* another path over the same carrier (ycode's patch 0014, anl_path_moved):
+ * what was measured is the old one's - the model, the RTO, the target, the
+ * capacity-short state its last seconds left (nothing delivered), the loss -
+ * and what is unacknowledged goes out once more; the counters run on */
+static int no_output(char *buf, int len, anl_t *w, void *user) { (void)buf; (void)w; (void)user; return len; }
+static int path_moved(void)
+{
+    anl_config cfg;
+    anl_stream_opt opt;
+    anl_t *w;
+    anl_stream *s;
+    anl_node *pos;
+    anl_stats st;
+    uint64_t delivered;
+    char data[4000] = {0};
+    int err, n = 0;
+    anl_config_default(&cfg, ANL_ROLE_CLIENT);
+    w = anl_create(123, &cfg, NULL);
+    REQUIRE(w);
+    anl_setoutput(w, no_output);
+    anl_stream_opt_default(&opt, ANL_SEMI);
+    opt.flush_on_send = 0;
+    opt.fec = 0;
+    s = anl_stream_open(w, &opt, &err);
+    REQUIRE(s);
+    anl_update(w, 1000);
+    REQUIRE(anl_stream_send_frame(s, ANL_FRAME_KEY, data, sizeof data, NULL) == ANL_OK);
+    anl_flush(w);
+    for (pos = s->snd_buf.next; pos != &s->snd_buf; pos = pos->next, n++)
+        QENTRY(pos, anl_seg, node)->resendts = w->current + 9000;
+    REQUIRE(n > 0);
+    w->btl_bw = 3000000; w->min_rtt = 1; w->rx_srtt = 1; w->cwnd = 900;
+    w->bbr_state = ANL_BBR_PROBE_BW;
+    w->rate.target = 400000; w->rate.dlv_avg = 1000; w->rate.pay_avg = 90000; w->rate.steps = 100;
+    w->rate.cs_ts = 5; w->rate.exp_last = 7; w->rate.exp_prev = 3;
+    ST_SET(w->rate.f, CS_F_SHORT);
+    w->fec_loss = 30000; w->fec_loss_valid = 3; w->fec_loss_ts = 9;
+    w->rate.delivered_pay = delivered = 1234567; w->rate.share = 200;
+    anl_path_moved(w);
+    REQUIRE(anl_get_stats(w, &st) == ANL_OK);
+    REQUIRE(st.target_rate == 0 && !st.capacity_short && w->btl_bw == 0 && w->min_rtt == 0 && w->cwnd == w->init_cwnd);
+    REQUIRE(w->bbr_state == ANL_BBR_STARTUP && w->rate.steps == 0 && w->rate.exp_prev == 0);
+    REQUIRE(w->fec_loss == 0 && w->fec_loss_valid == 0 && w->fec_loss_ts == 0);
+    REQUIRE(w->rate.delivered_pay == delivered && w->rate.dpay0 == delivered && w->rate.share == 200);
+    for (pos = s->snd_buf.next; pos != &s->snd_buf; pos = pos->next, n--)
+        REQUIRE(QENTRY(pos, anl_seg, node)->resendts == w->current);
+    REQUIRE(n == 0);
+    anl_path_moved(NULL);
+    anl_release(w);
+    return 0;
+}
 int main(int argc, char **argv)
 {
     int failures = 0;
@@ -258,5 +309,6 @@ int main(int argc, char **argv)
     if (!argv[1] || strcmp(argv[1], "broken_frames") == 0) failures += broken_frames();
     if (!argv[1] || strcmp(argv[1], "receive_limits") == 0) failures += receive_limits();
     if (!argv[1] || strcmp(argv[1], "no_deadline") == 0) failures += no_deadline();
+    if (!argv[1] || strcmp(argv[1], "path_moved") == 0) failures += path_moved();
     return failures != 0;
 }

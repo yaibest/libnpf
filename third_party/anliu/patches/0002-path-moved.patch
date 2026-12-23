@@ -1,0 +1,107 @@
+0002-path-moved（2026-12-23，libnpf 0014）
+
+原因：直连断开、数据改走 UDP 中转时载体没变（都是数据报），AnLiu 不知道换了路，仍用直连量到的
+1 ms 往返和带宽。min_rtt 过期后，久未发数据再发出的样本（wake）只续期、不更新，画面稀的时候
+每一帧都是这样，于是窗口一直按 1 ms 算；断开那几秒什么都没送到，又被判成带宽不足
+（capacity_short），目标码率被越压越低。YRemote 实验台：退回 4 Mbit/s 的中转，三次里两次
+一直停在 0-4 fps。
+改动：anl_path_moved()：把换到 WS 载体时做的那几步（carrier_switch：往返、RTO、带宽模型重来，
+未确认的重发一次）抽成对外的函数；另外把目标码率、capacity_short 和丢包率的判断也重来
+（path_rate_reset，累计的计数接着数），换载体时同样如此。什么时候算换了路由 libnpf 定（pm_moved）。
+验证：tests/unit/test_anliu_audit.c 的 path_moved；YRemote tools/lab 切断直连（40 ms 往返，
+中转不限速、4、1.5 Mbit/s）：每次都恢复，数字见 README.ycode.md 的 0014。
+
+diff --git a/anliu.c b/anliu.c
+index 812cb55..c7e3838 100644
+--- a/anliu.c
++++ b/anliu.c
+@@ -7064,23 +7064,40 @@ void anl_setoutput(anl_t *w, anl_output_fn output)
+     if (w) w->output = output;
+ }
+ 
++/* What target_rate and the parity were judged by, as on a new connection
++ * too: the path left delivered nothing while it died, which reads as a
++ * bottleneck slower than the media (capacity_short) and as loss - held for
++ * tens of seconds against the path that replaced it, the target following
++ * a source that followed the target down. The payload counters run on */
++static void path_rate_reset(anl_t *w)
++{
++    uint64_t tx_unsent = w->rate.tx_unsent, delivered = w->rate.delivered_pay, purged = w->rate.purged_unsent;
++    uint32_t share = w->rate.share;
++    memset(&w->rate, 0, sizeof(w->rate));
++    w->rate.tx_unsent = tx_unsent;
++    w->rate.delivered_pay = delivered;
++    w->rate.purged_unsent = purged;
++    w->rate.share = share;
++    rate_rebase(w);
++    w->fl_sent = w->fl_lost = w->fec_loss = w->fec_loss_ts = 0;
++    w->fec_loss_valid = 0;
++    w->fl_win++;                    /* the losses counted in this window are gone with it (fl_prov) */
++    w->par_tokens = 0;
++    w->par_rate = PAR_RATE_NONE;
++}
++
+ /* A carrier switch (DESIGN 10.1): the path is another one, so nothing measured
+  * on the old applies - RTT, RTO, the bandwidth model, the policer detection and
+  * RACK's evidence start again as on a new connection. What is in flight may
+  * have been lost on the old path (or still sit in a queue of the new one):
+  * everything unacknowledged is retransmitted once, at the new RTO's size */
+-static void carrier_switch(anl_t *w, int carrier)
++void anl_path_moved(anl_t *w)
+ {
+     anl_stream *st;
+     anl_node *n, *nx;
+-    w->carrier = (uint8_t)carrier;
+-    w->rec = w->rec_dgram;
+-    if (carrier == ANL_CARRIER_STREAM) {
+-        w->rec.fast_retrans = 0;
+-        w->rec.cc_ignore_loss = 1;
+-        w->rec.rto_min = umax32(w->rec.rto_min, STREAM_RTO_MIN);
+-    }
++    if (w == NULL) return;
+     path_model_reset(w);
++    path_rate_reset(w);
+     FOR_EACH_STREAM(w, st, n, nx) {
+         anl_node *pos;
+         for (pos = st->snd_buf.next; pos != &st->snd_buf; pos = pos->next) {
+@@ -7089,7 +7106,24 @@ static void carrier_switch(anl_t *w, int carrier)
+             seg->resendts = w->current;
+         }
+         st->rto_next = w->current;
+-        if (carrier == ANL_CARRIER_STREAM && ST_ON(st->cfg, STC_FEC)) fec_pause_drop(st);
++    }
++}
++
++static void carrier_switch(anl_t *w, int carrier)
++{
++    anl_stream *st;
++    anl_node *n, *nx;
++    w->carrier = (uint8_t)carrier;
++    w->rec = w->rec_dgram;
++    if (carrier == ANL_CARRIER_STREAM) {
++        w->rec.fast_retrans = 0;
++        w->rec.cc_ignore_loss = 1;
++        w->rec.rto_min = umax32(w->rec.rto_min, STREAM_RTO_MIN);
++    }
++    anl_path_moved(w);
++    if (carrier != ANL_CARRIER_STREAM) return;
++    FOR_EACH_STREAM(w, st, n, nx) {
++        if (ST_ON(st->cfg, STC_FEC)) fec_pause_drop(st);
+     }
+ }
+ 
+diff --git a/anliu.h b/anliu.h
+index 46315cf..0b2ad11 100644
+--- a/anliu.h
++++ b/anliu.h
+@@ -398,6 +398,10 @@ anl_t   *anl_create(uint32_t conv, const anl_config *cfg, void *user);
+ uint32_t anl_conv(const anl_t *w);
+ void     anl_set_user(anl_t *w, void *user);            /* the user given to anl_create, passed to the callbacks */
+ void    *anl_get_user(const anl_t *w);
++/* The datagrams go another way now over the same kind of carrier (a direct
++ * path lost, a relay carries on): as a switch of ANL_OPT_CARRIER, the RTT, RTO
++ * and bandwidth model start over and what is unacknowledged is sent once more */
++void     anl_path_moved(anl_t *w);
+ void     anl_release(anl_t *w);
+ void     anl_setoutput(anl_t *w, anl_output_fn output);
+ /* ANL_OPT_*: ANL_OK, ANL_EINVAL (unknown option or value out of range), or
