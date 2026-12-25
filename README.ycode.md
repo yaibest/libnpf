@@ -157,3 +157,14 @@ How the projects build it: `add_subdirectory(third_party/libnpf EXCLUDE_FROM_ALL
   relay first, 4 s old. With it such a relay shows 50 to 66 fps from 3 s after the login on. Nothing changes for frames
   without the flag, for `drop_until_key` streams, or on the wire (sending side only: an older peer takes them as they
   come). Test: `test_anliu_audit.c` (`frame_keep`). Worth sending upstream.
+
+- 0016 (`media-frame-window`): `npf_media_send` refuses a frame the peer has no room for, at once (NPF_ETOOBIG), and
+  says how much that is: `NPF_MEDIA_SEND_MAX`, 586 752 bytes. npf.h promised 4 MB (`NPF_MEDIA_FRAME_MAX`), but a media
+  stream's window is 512 packets (`NPF_ANL_MEDIA_WND`, 1146 to 1164 bytes each) and AnLiu takes no frame of more
+  (`anl_stream_send_frame`). Sent from a callback the call said so; queued from another thread the failure only dropped
+  the frame, without a frame number, so neither side ever learned of it. YRemote's host sent a 596 KB key frame (a page
+  of small text, 3298x1854) that way and waited for it: the viewer had the old page for 4.8 s, and asked for the next
+  key frame, as large. Receiving is as before (up to `NPF_MEDIA_FRAME_MAX`; an older peer's stream without FEC may bring
+  up to 596 KB). Tests: `test_anliu_audit.c` (`frame_window`: the number holds on every stream, FEC on, opening, an id
+  of two bytes), `test_api.c` (refused from another thread; the largest one arrives; the send queue's budget is now
+  tested with frames that can be sent). The Rust bindings are not updated (not built here). Worth sending upstream.

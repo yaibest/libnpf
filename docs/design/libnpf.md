@@ -558,7 +558,7 @@ local.json 写入失败时返回 `NPF_ESAVE`，运行变更已经生效，可以
 **限制**
 
 - 一个实例全部会话合计最多同时 64 路（`NPF_MEDIA_STREAMS_MAX`），包括对方打开的；超限返回 `NPF_EBUSY`，关闭后可以再开；每一方每个会话最多同时打开 30 路；
-- 单帧不超过 `NPF_MEDIA_FRAME_MAX`（4 MiB）；
+- 发出的单帧不超过 `NPF_MEDIA_SEND_MAX`（586 752 字节：对方为一路流最多留 512 个包，每包至少装 1146 字节），超过当场返回 `NPF_ETOOBIG`；收到的单帧不超过 `NPF_MEDIA_FRAME_MAX`（4 MiB），超过就结束这一路；
 - 每个实例从其他线程排队等待的帧最多 `NPF_MEDIA_SEND_QUEUE`（16 MiB）或 4096 帧，超过返回 `NPF_EBUSY`，由应用决定丢帧还是降码率；
 - 一路就是一条 AnLiu 半可靠流，直连、UDP 中转与 WS 中转都一样（2026-10-28 起；会话换路径时流不断）。WS 中转上 AnLiu 的载体不丢包：FEC 不发校验包，丢帧只来自超龄。
 

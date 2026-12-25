@@ -350,6 +350,43 @@ static int frame_keep(void)
     }
     return 0;
 }
+/* NPF_MEDIA_SEND_MAX (ycode's patch 0016): the largest frame npf_media_send takes is one AnLiu takes on any media
+ * stream - FEC on, still opening (a segment carries the stream's parameters too), an id of two bytes - and arrives;
+ * one segment more than the peer's window it refuses, on any */
+static int frame_window(void)
+{
+    static char data[(NPF_ANL_MEDIA_WND + 1) * 1200];
+    anl_config cfg;
+    anl_t *w;
+    int err, i, two = 0;
+    uint32_t least = UINT32_MAX;
+    anl_config_default(&cfg, ANL_ROLE_CLIENT);
+    cfg.mtu = 1200;                             /* call_transport.c's ANL_MTU */
+    w = anl_create(123, &cfg, NULL);
+    REQUIRE(w);
+    anl_setoutput(w, no_output);
+    for (i = 0; i < NPF_MEDIA_OUT_MAX; i++) {
+        anl_stream_opt opt;
+        anl_stream *s;
+        uint32_t seg;
+        anl_stream_opt_default(&opt, ANL_SEMI);
+        opt.rcv_wnd = NPF_ANL_MEDIA_WND;
+        opt.fec = 1;
+        opt.flush_on_send = 0;
+        s = anl_stream_open(w, &opt, &err);
+        REQUIRE(s && s->state == ANL_STREAM_OPENING && s->fc != NULL && s->rcv_wnd == NPF_ANL_MEDIA_WND);
+        two += sid_bytes(s->sid) == 2;
+        seg = seg_limit(s);
+        if (seg < least) least = seg;
+        REQUIRE(anl_stream_send_frame(s, ANL_FRAME_KEY, data, (int)(NPF_ANL_MEDIA_WND * seg + 1), NULL) == ANL_ETOOBIG);
+        REQUIRE(s->nsnd_que == 0);
+        REQUIRE(anl_stream_send_frame(s, ANL_FRAME_KEY, data, (int)NPF_MEDIA_SEND_MAX, NULL) == ANL_OK);
+        REQUIRE(s->nsnd_que <= NPF_ANL_MEDIA_WND);
+    }
+    REQUIRE(two && least * NPF_ANL_MEDIA_WND == NPF_MEDIA_SEND_MAX);
+    anl_release(w);
+    return 0;
+}
 int main(int argc, char **argv)
 {
     int failures = 0;
@@ -364,5 +401,6 @@ int main(int argc, char **argv)
     if (!argv[1] || strcmp(argv[1], "no_deadline") == 0) failures += no_deadline();
     if (!argv[1] || strcmp(argv[1], "path_moved") == 0) failures += path_moved();
     if (!argv[1] || strcmp(argv[1], "frame_keep") == 0) failures += frame_keep();
+    if (!argv[1] || strcmp(argv[1], "frame_window") == 0) failures += frame_window();
     return failures != 0;
 }

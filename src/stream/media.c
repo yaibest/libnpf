@@ -490,6 +490,11 @@ uint32_t npf_media_open_stream(npf_media *m, const npf_call_media_opt *o, int *e
     return s->id;
 }
 
+/* what NPF_MEDIA_SEND_MAX says: a frame of it is never more segments than the peer's window of the stream (AnLiu
+ * refuses one that is). 1146: a segment's least payload at ANL_MTU (call_transport.c), a two-byte stream id, FEC on,
+ * the stream still opening; tests/unit/test_anliu_audit.c (frame_window) counts them */
+typedef char send_max_fits_window[NPF_MEDIA_SEND_MAX == NPF_ANL_MEDIA_WND * 1146u ? 1 : -1];
+
 int npf_media_send_frame(npf_media *m, uint32_t id, int flags, const void *buf, size_t len, int64_t t_submit)
 {
     int i = find_app(m, id), r;
@@ -497,7 +502,7 @@ int npf_media_send_frame(npf_media *m, uint32_t id, int flags, const void *buf, 
     mst *s;
     if (i < 0 || !m->st[i]->out || m->st[i]->chan)
         return NPF_CALL_ENOENT;
-    if (len > NPF_MEDIA_FRAME_MAX)
+    if (len > NPF_MEDIA_SEND_MAX)
         return NPF_CALL_ETOOBIG;
     s = m->st[i];
     if (!t_submit || t_submit > now)

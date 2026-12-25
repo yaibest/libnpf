@@ -482,7 +482,7 @@ int npf_media_send(npf_t *n, uint32_t media, int flags, const void *frame, size_
     int r;
     if (!frame || !len)
         return NPF_EINVAL;
-    if (len > NPF_MEDIA_FRAME_MAX)
+    if (len > NPF_MEDIA_SEND_MAX)           /* said now: queued, its failure would only drop it */
         return NPF_ETOOBIG;
     if (!api_enter(n))
         return n ? NPF_ESTATE : NPF_EINVAL;

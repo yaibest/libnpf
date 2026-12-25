@@ -115,7 +115,9 @@ enum { NPF_ROLE_NODE = 0, NPF_ROLE_CLIENT = 1, NPF_ROLE_DIRECT = 2 };
 enum { NPF_LEVEL_TRACE = 0, NPF_LEVEL_DEBUG, NPF_LEVEL_INFO, NPF_LEVEL_WARN, NPF_LEVEL_ERROR };
 enum { NPF_FRAME_KEY = 1,
        NPF_FRAME_KEEP = 2 };           /* npf_media_send: not dropped for max_age_ms, for up to 10 s */
-#define NPF_MEDIA_FRAME_MAX (4u << 20)     /* bytes per frame */
+#define NPF_MEDIA_FRAME_MAX (4u << 20)     /* bytes per frame received */
+#define NPF_MEDIA_SEND_MAX  (512u * 1146u) /* bytes per frame sent (npf_media_send): what the 512 packets a peer holds
+                                              of one stream carry at least */
 #define NPF_MEDIA_SEND_QUEUE (16u << 20)   /* bytes of frames queued from other threads, per instance */
 
 #define NPF_MEDIA_STREAMS_MAX 64          /* sending + receiving, across all sessions of one instance */
@@ -1162,11 +1164,12 @@ NPF_API void npf_media_opt_init_size(npf_media_opt *o, size_t size);
  * outgoing streams per session; NPF_ESTATE: the session is not up.
  * Opening and closing often is cheap. */
 NPF_API int npf_media_open(npf_t *n, uint32_t session, const npf_media_opt *o, uint32_t *media);
-/* Sends one frame of up to NPF_MEDIA_FRAME_MAX bytes. From another thread
- * the frame is copied and queued and the call does not wait: NPF_OK when
- * queued, NPF_EBUSY when NPF_MEDIA_SEND_QUEUE bytes or 4096 frames wait;
- * later failures only drop the frame. From a callback it is sent at once
- * and errors are returned.
+/* Sends one frame of up to NPF_MEDIA_SEND_MAX bytes: a larger one is refused
+ * at once (NPF_ETOOBIG), the peer has no room to put it together. From
+ * another thread the frame is copied and queued and the call does not wait:
+ * NPF_OK when queued, NPF_EBUSY when NPF_MEDIA_SEND_QUEUE bytes or 4096
+ * frames wait; later failures only drop the frame. From a callback it is
+ * sent at once and errors are returned.
  * flags: NPF_FRAME_KEY, and NPF_FRAME_KEEP for a frame the next ones are of
  * no use without (a key frame on a path that takes longer than max_age_ms
  * for it): it goes on until it is there. With drop_until_key every key

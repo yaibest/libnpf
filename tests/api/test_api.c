@@ -431,10 +431,27 @@ int main(int argc, char **argv)
     check(back && send_frames(na, back, 5, 20, 2000) == 0, "A opens a stream to B");
     check(wait_for(&b, &b.tag_frames[5], 20, 5000) && b.bad == 0, "B receives it");
 
+    /* the largest frame arrives; a larger one is refused at once from this
+     * thread too: queued, it only vanished (the peer's window does not hold
+     * it) and the application went on as if it had been sent */
+    {
+        static unsigned char big[NPF_MEDIA_SEND_MAX + 1];
+        uint32_t m;
+        big[0] = 8;                         /* cb_media_frame's: tag 8, frame 0 */
+        mo.tag = 8;
+        mo.max_age_ms = 0;
+        m = media_open(nb, b.session, &mo, &e);
+        check(m && npf_media_send(nb, m, NPF_FRAME_KEY, big, sizeof big) == NPF_ETOOBIG,
+              "a frame over NPF_MEDIA_SEND_MAX: NPF_ETOOBIG");
+        check(npf_media_send(nb, m, NPF_FRAME_KEY, big, NPF_MEDIA_SEND_MAX) == NPF_OK
+              && wait_for(&a, &a.tag_frames[8], 1, 10000) && a.bad == 0, "one of NPF_MEDIA_SEND_MAX arrives intact");
+        npf_media_close(nb, m);
+    }
+
     /* frames from another thread while the library's thread is busy: the
      * budget (NPF_MEDIA_SEND_QUEUE) refuses the rest, nothing piles up */
     {
-        static unsigned char mb[1 << 20];
+        static unsigned char mb[1 << 19];
         uint32_t m;
         int busyc = 0, okc = 0;
         mo.tag = 9;
@@ -445,12 +462,12 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&b.mu);
         npf_session_send(na, a.session, "block", 5);
         ok = wait_for(&b, &b.in_cb, 1, 5000);
-        for (i = 0; ok && i < 24; i++) {
+        for (i = 0; ok && i < 40; i++) {
             int r = npf_media_send(nb, m, NPF_FRAME_KEY, mb, sizeof mb);
             busyc += r == NPF_EBUSY;
             okc += r == NPF_OK;
         }
-        check(ok && okc == 16 && busyc == 8, "a busy library thread: frames over 16 MB refused with NPF_EBUSY");
+        check(ok && okc == 32 && busyc == 8, "a busy library thread: frames over 16 MB refused with NPF_EBUSY");
         printf("     (%d queued, %d refused)\n", okc, busyc);
         pthread_mutex_lock(&b.mu);
         b.block_ms = 0;
